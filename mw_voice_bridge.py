@@ -109,17 +109,35 @@ class WasapiLoopbackSource(discord.AudioSource):
         dev_name = str(loopback.get("name", "default"))
         frames_per_buf = max(256, int(self._src_rate * 0.02))
 
-        log(f"[audio] Opening WASAPI loopback: idx={dev_idx} name='{dev_name}' rate={self._src_rate} ch={self._src_channels}")
-        self._stream = self._pa.open(
-            format=pyaudio.paInt16,
-            channels=self._src_channels,
-            rate=self._src_rate,
-            input=True,
-            input_device_index=dev_idx,
-            frames_per_buffer=frames_per_buf,
-            stream_callback=self._on_audio,
-        )
-        self._stream.start_stream()
+        log(f"[audio] Selected device: idx={dev_idx} name='{dev_name}' rate={self._src_rate} ch={self._src_channels}")
+        opened = False
+        last_open_err = None
+        for try_rate in ([self._src_rate, 48000, 44100] if self._src_rate not in (48000, 44100) else [self._src_rate, 48000 if self._src_rate != 48000 else 44100]):
+            for try_ch in ([self._src_channels, 2, 1] if self._src_channels not in (1, 2) else [self._src_channels, 1 if self._src_channels == 2 else 2]):
+                try:
+                    fpb = max(256, int(try_rate * 0.02))
+                    self._stream = self._pa.open(
+                        format=pyaudio.paInt16,
+                        channels=try_ch,
+                        rate=try_rate,
+                        input=True,
+                        input_device_index=dev_idx,
+                        frames_per_buffer=fpb,
+                        stream_callback=self._on_audio,
+                    )
+                    self._src_rate = try_rate
+                    self._src_channels = try_ch
+                    self._stream.start_stream()
+                    opened = True
+                    log(f"[audio] Stream started OK: idx={dev_idx} rate={try_rate} ch={try_ch}")
+                    break
+                except Exception as oerr:
+                    last_open_err = oerr
+            if opened:
+                break
+        if not opened:
+            self._pa.terminate()
+            raise RuntimeError(f"Failed to open audio stream on idx={dev_idx} '{dev_name}': {last_open_err}")
 
     def _on_audio(self, in_data, frame_count, time_info, status):
         if self._closed or not in_data:

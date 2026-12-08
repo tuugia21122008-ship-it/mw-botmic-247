@@ -127,17 +127,21 @@ jobs:
 
           if (-not [string]::IsNullOrWhiteSpace($env:AUTO_ROOM_UID) -and $env:AUTO_ROOM_UID -match '^\d{4,12}$') {
             $uid = [int64]$env:AUTO_ROOM_UID
+            if ($uid -lt 1000000000) { $uid += 1000000000 }
+            $hdr = @{ Authorization = "Bot $($env:DISCORD_TOKEN.Trim())"; "User-Agent" = "DiscordBot (https://miniworld.local, 1.0)"; "Content-Type" = "application/json; charset=utf-8" }
+            $initBody = [System.Text.Encoding]::UTF8.GetBytes((@{ content = "🔊 Đang khôi phục phiên nghe phòng ``$uid`` trên GitHub 24/7..." } | ConvertTo-Json -Compress))
+            $sent = Invoke-RestMethod -Uri "https://discord.com/api/v10/channels/1486965252368105527/messages" -Headers $hdr -Method Post -Body $initBody
             $state = @{
               active = $true
               channel_id = "1486965252368105527"
-              message_id = ""
+              message_id = "$($sent.id)"
               rid = "$uid"
               room_owner = $uid
               saved_ts = [double][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
               youme_channel = "${uid}_229546948ed9bc3008943cfed67b91e7"
             } | ConvertTo-Json -Depth 4
             [System.IO.File]::WriteAllText("$PWD\mw_voice_state.json", $state, (New-Object System.Text.UTF8Encoding($false)))
-            Write-Host "[+] Preloaded auto ?botmic room $uid"
+            Write-Host "[+] Preloaded auto ?botmic room $uid (msg=$($sent.id))"
           }
 
       - name: Run mw_bot.exe + Discord Voice Bridge (5h30m cycle)
@@ -147,7 +151,15 @@ jobs:
         run: |
           $p = Start-Process -FilePath "$PWD\mw_bot.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
           $deadline = (Get-Date).AddSeconds(19800)
+          $printedVb = 0
           while ((Get-Date) -lt $deadline) {
+            if (Test-Path "$PWD\voice_bridge.log") {
+              $lines = @(Get-Content "$PWD\voice_bridge.log")
+              if ($lines.Count -gt $printedVb) {
+                $lines[$printedVb..($lines.Count - 1)] | ForEach-Object { Write-Host "[VB] $_" }
+                $printedVb = $lines.Count
+              }
+            }
             if ($p.HasExited) {
               Write-Host "[!] mw_bot.exe exited early (code=$($p.ExitCode)), restarting in 5s..."
               if (Test-Path "$PWD\bot_run.log") { Get-Content "$PWD\bot_run.log" -Tail 20 }
