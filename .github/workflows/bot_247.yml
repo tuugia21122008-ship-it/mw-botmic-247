@@ -131,11 +131,18 @@ jobs:
             throw "Missing GitHub Secret: DISCORD_TOKEN"
           }
           [System.IO.File]::WriteAllText("$PWD\token.txt", $env:DISCORD_TOKEN.Trim(), (New-Object System.Text.UTF8Encoding($false)))
-          if ((Test-Path "$PWD\mw_bot_pool.enc") -and (-not [string]::IsNullOrWhiteSpace($env:MW_POOL_KEY))) {
+          if ((Test-Path "$PWD\mw_secrets_bundle.enc") -and (-not [string]::IsNullOrWhiteSpace($env:MW_POOL_KEY))) {
+            python -c "import os, json, lzma, nacl.secret; box=nacl.secret.SecretBox(bytes.fromhex(os.environ['MW_POOL_KEY'].strip())); bundle=json.loads(lzma.decompress(box.decrypt(open('mw_secrets_bundle.enc','rb').read())).decode('utf-8')); [open(k,'w',encoding='utf-8').write(v) for k,v in bundle.items() if v]; print('[+] Hydrated encrypted bundle keys:', list(bundle.keys()))"
+          } elseif ((Test-Path "$PWD\mw_bot_pool.enc") -and (-not [string]::IsNullOrWhiteSpace($env:MW_POOL_KEY))) {
             python -c "import os, lzma, nacl.secret; box=nacl.secret.SecretBox(bytes.fromhex(os.environ['MW_POOL_KEY'].strip())); raw=lzma.decompress(box.decrypt(open('mw_bot_pool.enc','rb').read())); open('mw_bot_pool.json','wb').write(raw); print('[+] Decrypted mw_bot_pool.json:', len(raw), 'bytes')"
           } elseif (-not [string]::IsNullOrWhiteSpace($env:MW_BOT_POOL_JSON)) {
             [System.IO.File]::WriteAllText("$PWD\mw_bot_pool.json", $env:MW_BOT_POOL_JSON, (New-Object System.Text.UTF8Encoding($false)))
           }
+
+          # Open Windows Firewall so RakNet UDP replies (0x06 / 0x08) from MiniWorld relays are never dropped
+          Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False -ErrorAction SilentlyContinue
+          New-NetFirewallRule -DisplayName "mw_bot_all_in" -Direction Inbound -Program "$PWD\mw_bot.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_bot_all_out" -Direction Outbound -Program "$PWD\mw_bot.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
           $gameDir = Join-Path $env:APPDATA "miniworldOverseasgame"
           New-Item -ItemType Directory -Force -Path $gameDir | Out-Null
           Copy-Item -Path "$PWD\dll\youme_voice_engine.dll" -Destination "$gameDir\youme_voice_engine.dll" -Force
