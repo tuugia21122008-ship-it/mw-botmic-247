@@ -67,13 +67,41 @@ jobs:
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
         run: |
-          Set-Service -Name AudioEndpointBuilder -StartupType Automatic -ErrorAction SilentlyContinue
-          Set-Service -Name Audiosrv -StartupType Automatic -ErrorAction SilentlyContinue
-          Start-Service -Name AudioEndpointBuilder -ErrorAction SilentlyContinue
-          Start-Service -Name Audiosrv -ErrorAction SilentlyContinue
-          choco install vb-cable -y --no-progress --ignore-checksums 2>&1 | Out-Host
-          Start-Sleep -Seconds 3
-          python -c "import pyaudiowpatch as p; pa=p.PyAudio(); print('Loopback devices:', [d['name'] for d in pa.get_loopback_device_info_generator()]); pa.terminate()"
+          Set-Service -Name AudioEndpointBuilder -StartupType Automatic
+          Set-Service -Name Audiosrv -StartupType Automatic
+          Start-Service -Name AudioEndpointBuilder
+          Start-Service -Name Audiosrv
+
+          $vbZip = "$RUNNER_TEMP\vbcable.zip"
+          $vbDir = "$RUNNER_TEMP\vbcable"
+          Invoke-WebRequest -Uri "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip" -OutFile $vbZip -UseBasicParsing
+          Expand-Archive -Path $vbZip -DestinationPath $vbDir -Force
+
+          # Trust all VB-Audio Authenticode certificates (.cat / .sys / .exe) so silent driver install succeeds on Windows Server
+          Get-ChildItem -Path $vbDir -Include "*.cat","*.sys","*.exe" -Recurse | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_.FullName
+            if ($sig -and $sig.SignerCertificate) {
+              foreach ($storeName in @("TrustedPublisher", "Root")) {
+                $st = New-Object System.Security.Cryptography.X509Certificates.X509Store($storeName, "LocalMachine")
+                $st.Open("ReadWrite")
+                $st.Add($sig.SignerCertificate)
+                $st.Close()
+              }
+              Write-Host "[+] Trusted cert from $($_.Name): $($sig.SignerCertificate.Subject)"
+            }
+          }
+
+          Get-ChildItem -Path $vbDir -Filter "*.inf" -Recurse | ForEach-Object {
+            Write-Host "[*] Installing INF: $($_.FullName)"
+            pnputil.exe /add-driver $_.FullName /install
+          }
+          Start-Process -FilePath "$vbDir\VBCABLE_Setup_x64.exe" -ArgumentList "-i","-h" -Wait -ErrorAction SilentlyContinue
+
+          Restart-Service -Name AudioEndpointBuilder -Force -ErrorAction SilentlyContinue
+          Restart-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 4
+
+          python -c "import pyaudiowpatch as p; pa=p.PyAudio(); devs=[pa.get_device_info_by_index(i) for i in range(pa.get_device_count())]; print('ALL DEVICES:', [(d['index'], d['name'], d['maxInputChannels'], d['maxOutputChannels']) for d in devs]); lbs=list(pa.get_loopback_device_info_generator()); print('LOOPBACKS:', [d['name'] for d in lbs]); pa.terminate(); assert any(d['maxInputChannels']>0 or d['maxOutputChannels']>0 for d in devs), 'NO_AUDIO_DEVICES'"
 
       - name: Hydrate secrets, YouMe DLL, and optional auto-botmic state
         if: steps.guard.outputs.skip != 'true'
