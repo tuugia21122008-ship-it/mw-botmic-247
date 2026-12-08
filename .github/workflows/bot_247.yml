@@ -91,17 +91,32 @@ jobs:
             }
           }
 
-          Get-ChildItem -Path $vbDir -Filter "*.inf" -Recurse | ForEach-Object {
-            Write-Host "[*] Installing INF: $($_.FullName)"
-            pnputil.exe /add-driver $_.FullName /install
-          }
-          Start-Process -FilePath "$vbDir\VBCABLE_Setup_x64.exe" -ArgumentList "-i","-h" -Wait -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath "$vbDir\VBCABLE_Setup_x64.exe" -WorkingDirectory $vbDir -ArgumentList "-i","-h" -Wait -PassThru
+          Write-Host "[+] VBCABLE_Setup_x64 exit code: $($p.ExitCode)"
+          Start-Sleep -Seconds 3
 
           Restart-Service -Name AudioEndpointBuilder -Force -ErrorAction SilentlyContinue
           Restart-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 4
 
-          python -c "import pyaudiowpatch as p; pa=p.PyAudio(); devs=[pa.get_device_info_by_index(i) for i in range(pa.get_device_count())]; print('ALL DEVICES:', [(d['index'], d['name'], d['maxInputChannels'], d['maxOutputChannels']) for d in devs]); lbs=list(pa.get_loopback_device_info_generator()); print('LOOPBACKS:', [d['name'] for d in lbs]); pa.terminate(); assert any(d['maxInputChannels']>0 or d['maxOutputChannels']>0 for d in devs), 'NO_AUDIO_DEVICES'"
+          # Explicitly set CABLE Input as Windows Default Playback + Communication device at 100% unmuted
+          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -ErrorAction SilentlyContinue | Out-Null
+          Install-Module -Name AudioDeviceCmdlets -Force -SkipPublisherCheck -ErrorAction SilentlyContinue
+          Import-Module AudioDeviceCmdlets -ErrorAction SilentlyContinue
+          $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE*" } | Select-Object -First 1
+          if ($playDev) {
+            Set-AudioDevice -ID $playDev.ID -ErrorAction SilentlyContinue | Out-Null
+            Set-AudioDevice -PlaybackVolume 100 -ErrorAction SilentlyContinue | Out-Null
+            Set-AudioDevice -PlaybackMute $false -ErrorAction SilentlyContinue | Out-Null
+            Write-Host "[+] Set Default Playback Device: $($playDev.Name) (Volume=100%, Mute=False)"
+          }
+          $recDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Recording" -and $_.Name -like "*CABLE*" } | Select-Object -First 1
+          if ($recDev) {
+            Set-AudioDevice -ID $recDev.ID -ErrorAction SilentlyContinue | Out-Null
+            Write-Host "[+] Set Default Recording Device: $($recDev.Name)"
+          }
+
+          python -c "import pyaudiowpatch as p; pa=p.PyAudio(); devs=[pa.get_device_info_by_index(i) for i in range(pa.get_device_count())]; print('ALL DEVICES:', [(d['index'], d['name'], d['maxInputChannels'], d['maxOutputChannels']) for d in devs]); lbs=list(pa.get_loopback_device_info_generator()); print('LOOPBACKS:', [d['name'] for d in lbs]); pa.terminate(); assert any('cable' in str(d['name']).lower() for d in devs), 'VB_CABLE_NOT_INSTALLED'"
 
       - name: Hydrate secrets, YouMe DLL, and optional auto-botmic state
         if: steps.guard.outputs.skip != 'true'

@@ -80,28 +80,38 @@ class WasapiLoopbackSource(discord.AudioSource):
         self._recent_max_rms = 0
 
         loopback = None
+        # 1) Prefer VB-Cable WASAPI Loopback ('CABLE Input ... [Loopback]') if present (headless cloud / dedicated virtual cable)
         try:
-            loopback = self._pa.get_default_wasapi_loopback()
-        except Exception as exc1:
-            log(f"[audio] get_default_wasapi_loopback failed ({exc1}), scanning fallbacks...")
-            try:
-                for cand in self._pa.get_loopback_device_info_generator():
+            for cand in self._pa.get_loopback_device_info_generator():
+                if "cable" in str(cand.get("name", "")).lower():
                     loopback = cand
                     break
-            except Exception:
-                pass
-            if loopback is None:
-                for i in range(self._pa.get_device_count()):
-                    info = self._pa.get_device_info_by_index(i)
-                    if int(info.get("maxInputChannels", 0)) > 0:
-                        nm = str(info.get("name", "")).lower()
-                        if "cable" in nm or "loopback" in nm or "stereo mix" in nm or loopback is None:
-                            loopback = info
-                            if "cable" in nm or "loopback" in nm:
+        except Exception:
+            pass
+
+        # 2) Otherwise use system default WASAPI loopback (local PC speakers/headset)
+        if loopback is None:
+            try:
+                loopback = self._pa.get_default_wasapi_loopback()
+            except Exception as exc1:
+                log(f"[audio] get_default_wasapi_loopback failed ({exc1}), scanning fallbacks...")
+                try:
+                    for cand in self._pa.get_loopback_device_info_generator():
+                        loopback = cand
+                        break
+                except Exception:
+                    pass
+                if loopback is None:
+                    for i in range(self._pa.get_device_count()):
+                        info = self._pa.get_device_info_by_index(i)
+                        if int(info.get("maxInputChannels", 0)) > 0:
+                            nm = str(info.get("name", "")).lower()
+                            if "cable output" in nm or "cable" in nm or "stereo mix" in nm:
+                                loopback = info
                                 break
-            if loopback is None:
-                self._pa.terminate()
-                raise RuntimeError(f"No audio loopback or virtual input device found ({exc1})") from exc1
+                if loopback is None:
+                    self._pa.terminate()
+                    raise RuntimeError(f"No audio loopback or VB-Cable device found ({exc1})") from exc1
 
         self._src_rate = int(round(loopback.get("defaultSampleRate", 48000)))
         self._src_channels = max(1, min(2, int(loopback.get("maxInputChannels", 2))))
