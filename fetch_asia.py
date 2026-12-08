@@ -3,26 +3,6 @@ import os
 import sys
 import urllib.request
 
-EXTRA_OVPN = """
-pull-filter ignore "redirect-gateway"
-pull-filter ignore "dhcp-option"
-pull-filter ignore "block-outside-dns"
-route-nopull
-route 43.0.0.0 255.0.0.0 vpn_gateway
-route 49.51.0.0 255.255.0.0 vpn_gateway
-route 101.32.0.0 255.252.0.0 vpn_gateway
-route 119.28.0.0 255.254.0.0 vpn_gateway
-route 129.226.0.0 255.255.0.0 vpn_gateway
-route 150.109.0.0 255.255.0.0 vpn_gateway
-route 170.106.0.0 255.255.0.0 vpn_gateway
-data-ciphers AES-128-CBC:AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305
-data-ciphers-fallback AES-128-CBC
-tls-cipher "DEFAULT:@SECLEVEL=0"
-connect-retry-max 1
-connect-timeout 8
-"""
-
-# Note: do NOT combine route-nopull with vpn_gateway; use pull-filter ignore "redirect-gateway" alone so PUSH_REPLY route-gateway is preserved!
 CLEAN_EXTRA_OVPN = """
 pull-filter ignore "redirect-gateway"
 pull-filter ignore "dhcp-option"
@@ -31,14 +11,16 @@ route 43.0.0.0 255.0.0.0 vpn_gateway
 route 49.51.0.0 255.255.0.0 vpn_gateway
 route 101.32.0.0 255.252.0.0 vpn_gateway
 route 119.28.0.0 255.254.0.0 vpn_gateway
+route 124.156.0.0 255.255.0.0 vpn_gateway
 route 129.226.0.0 255.255.0.0 vpn_gateway
 route 150.109.0.0 255.255.0.0 vpn_gateway
+route 162.62.0.0 255.255.0.0 vpn_gateway
 route 170.106.0.0 255.255.0.0 vpn_gateway
 data-ciphers AES-128-CBC:AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305
 data-ciphers-fallback AES-128-CBC
 tls-cipher "DEFAULT:@SECLEVEL=0"
 connect-retry-max 1
-connect-timeout 8
+connect-timeout 7
 """
 
 URLS = [
@@ -66,25 +48,29 @@ def main() -> int:
         cols = line.split(",")
         if len(cols) < 15:
             continue
+        ip = cols[1].strip()
+        # Skip University of Tsukuba academic cluster (219.100.37.x) which firewalls high UDP game ports
+        if ip.startswith("219.100.37."):
+            continue
         cc = cols[6].strip().upper()
-        score = int(cols[2]) if cols[2].strip().isdigit() else 0
+        score = int(cols[2].strip()) if cols[2].strip().isdigit() else 0
         b64 = cols[14].strip()
-        if cc in ("JP", "KR", "SG", "VN", "TH", "TW", "HK") and b64:
+        if cc in ("VN", "SG", "TH", "HK", "TW", "MY", "ID", "JP", "KR") and b64:
             try:
                 cfg = base64.b64decode(b64).decode("utf-8", errors="ignore")
-                # Strip deprecated cipher / redirect-gateway lines so OpenVPN 2.7 accepts the config cleanly
                 cleaned_lines = [
                     ln for ln in cfg.splitlines()
                     if not ln.strip().startswith(("redirect-gateway", "cipher ", "data-ciphers"))
                 ]
-                proto_bonus = 100000000 if "proto udp" in cfg else 0
-                cands.append((score + proto_bonus, cc, cols[1].strip(), "\n".join(cleaned_lines)))
+                # Tier 0: VN residential; Tier 1: SEA (SG/TH/HK/TW/MY/ID); Tier 2: JP/KR residential
+                tier = 0 if cc == "VN" else (1 if cc in ("SG", "TH", "HK", "TW", "MY", "ID") else 2)
+                cands.append((tier, -score, cc, ip, "\n".join(cleaned_lines)))
             except Exception:
                 pass
 
-    cands.sort(key=lambda x: x[0], reverse=True)
+    cands.sort(key=lambda x: (x[0], x[1]))
     saved = 0
-    for idx, (sc, cc, ip, cfg) in enumerate(cands[:12]):
+    for idx, (tier, neg_sc, cc, ip, cfg) in enumerate(cands[:16]):
         p = os.path.join(out_dir, f"asia_{idx:02d}_{cc}_{ip}.ovpn")
         with open(p, "w", encoding="utf-8") as f:
             f.write(cfg + "\n" + CLEAN_EXTRA_OVPN)
