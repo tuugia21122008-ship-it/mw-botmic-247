@@ -118,6 +118,32 @@ jobs:
 
           python -c "import pyaudiowpatch as p; pa=p.PyAudio(); devs=[pa.get_device_info_by_index(i) for i in range(pa.get_device_count())]; print('ALL DEVICES:', [(d['index'], d['name'], d['maxInputChannels'], d['maxOutputChannels']) for d in devs]); lbs=list(pa.get_loopback_device_info_generator()); print('LOOPBACKS:', [d['name'] for d in lbs]); pa.terminate(); assert any('cable' in str(d['name']).lower() for d in devs), 'VB_CABLE_NOT_INSTALLED'"
 
+      - name: Enable Cloudflare WARP tunnel for RakNet UDP (Bot chat & ?bot)
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $warpExe = "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
+          if (-not (Test-Path $warpExe)) {
+            choco install -y warp --no-progress --ignore-checksums 2>&1 | Out-Host
+          }
+          if (-not (Test-Path $warpExe)) {
+            $msi = "$RUNNER_TEMP\Cloudflare_WARP_Release-x64.msi"
+            Invoke-WebRequest -Uri "https://1111-releases.cloudflareclient.com/win/Cloudflare_WARP_Release-x64.msi" -OutFile $msi -UseBasicParsing
+            Start-Process -FilePath "msiexec.exe" -ArgumentList "/i","`"$msi`"","/qn","/norestart" -Wait
+          }
+          Start-Service -Name CloudflareWARP -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          & $warpExe --accept-tos registration new 2>&1 | Out-Host
+          & $warpExe --accept-tos mode warp 2>&1 | Out-Host
+          & $warpExe --accept-tos connect 2>&1 | Out-Host
+          for ($w = 0; $w -lt 15; $w++) {
+            Start-Sleep -Seconds 2
+            $st = (& $warpExe --accept-tos status 2>&1) -join " "
+            Write-Host "[WARP $w] $st"
+            if ($st -match "Connected") { break }
+          }
+          curl.exe -s https://www.cloudflare.com/cdn-cgi/trace | Select-String -Pattern "warp=|colo=|ip="
+
       - name: Hydrate secrets, YouMe DLL, and optional auto-botmic state
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
