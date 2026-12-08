@@ -118,43 +118,138 @@ jobs:
 
           python -c "import pyaudiowpatch as p; pa=p.PyAudio(); devs=[pa.get_device_info_by_index(i) for i in range(pa.get_device_count())]; print('ALL DEVICES:', [(d['index'], d['name'], d['maxInputChannels'], d['maxOutputChannels']) for d in devs]); lbs=list(pa.get_loopback_device_info_generator()); print('LOOPBACKS:', [d['name'] for d in lbs]); pa.terminate(); assert any('cable' in str(d['name']).lower() for d in devs), 'VB_CABLE_NOT_INSTALLED'"
 
-      - name: Enable Cloudflare WARP tunnel for RakNet UDP (Bot chat & ?bot)
+      - name: Enable UDP Relay Tunnel (WARP WireGuard + Asia Split-Tunnel Fallback)
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
         run: |
+          $probeCode = @'
+          import socket, sys
+          magic = bytes([0x00,0xff,0xff,0x00,0xfe,0xfe,0xfe,0xfe,0xfd,0xfd,0xfd,0xfd,0x12,0x34,0x56,0x78])
+          pkt = bytes([0x05]) + magic + bytes([6]) + bytes(1150)
+          ok = False
+          for ep in [("43.175.225.29", 51007), ("43.174.231.190", 51001)]:
+              s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+              s.settimeout(2.0)
+              try:
+                  s.sendto(pkt, ep)
+                  data, _ = s.recvfrom(2048)
+                  if data and data[0] == 0x06:
+                      print(f"RAKNET_OK {ep} len={len(data)}")
+                      ok = True
+                      break
+              except Exception as e:
+                  print(f"RAKNET_FAIL {ep}: {e}")
+              finally:
+                  s.close()
+          sys.exit(0 if ok else 1)
+          '@
+          $probePy = "$env:RUNNER_TEMP\raknet_probe.py"
+          [System.IO.File]::WriteAllText($probePy, ($probeCode -replace '(?m)^          ',''), (New-Object System.Text.UTF8Encoding($false)))
+
+          Write-Host "[*] Step 0: Direct Azure RakNet UDP probe..."
+          python $probePy
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "[+] Direct Azure UDP already reaches MiniWorld SEA relays!"
+            exit 0
+          }
+
+          Write-Host "[*] Step 1: Trying Cloudflare WARP in pure WireGuard L3 mode..."
           $warpExe = "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
           if (-not (Test-Path $warpExe)) {
             $msi = "$env:RUNNER_TEMP\Cloudflare_WARP_x64.msi"
             curl.exe -fsSL -o $msi "https://downloads.cloudflareclient.com/v1/download/windows/ga"
-            $mp = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i",$msi,"/qn","/norestart" -Wait -PassThru
-            Write-Host "[+] WARP MSI exit code: $($mp.ExitCode)"
+            Start-Process -FilePath "msiexec.exe" -ArgumentList "/i",$msi,"/qn","/norestart" -Wait | Out-Null
           }
-          if (-not (Test-Path $warpExe)) {
-            throw "warp-cli.exe not found after MSI install"
-          }
-          Set-Service -Name CloudflareWARP -StartupType Automatic -ErrorAction SilentlyContinue
-          Start-Service -Name CloudflareWARP -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 5
-          & $warpExe --accept-tos registration delete 2>$null | Out-Null
-          & $warpExe --accept-tos registration new 2>&1 | Out-Host
-          & $warpExe --accept-tos mode warp 2>&1 | Out-Host
-          & $warpExe --accept-tos connect 2>&1 | Out-Host
-
-          $warpOk = $false
-          $trace = ""
-          for ($w = 0; $w -lt 20; $w++) {
+          if (Test-Path $warpExe) {
+            Set-Service -Name CloudflareWARP -StartupType Automatic -ErrorAction SilentlyContinue
+            Start-Service -Name CloudflareWARP -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 5
+            & $warpExe --accept-tos registration delete 2>$null | Out-Null
+            & $warpExe --accept-tos registration new 2>&1 | Out-Host
+            & $warpExe --accept-tos mode warp 2>&1 | Out-Host
+            & $warpExe --accept-tos tunnel protocol set WireGuard 2>&1 | Out-Host
+            & $warpExe --accept-tos connect 2>&1 | Out-Host
+            for ($w = 0; $w -lt 15; $w++) {
+              Start-Sleep -Seconds 2
+              $trace = (curl.exe -s --max-time 5 https://www.cloudflare.com/cdn-cgi/trace) -join "`n"
+              if ($trace -match "warp=(on|plus)") { break }
+            }
+            python $probePy
+            if ($LASTEXITCODE -eq 0) {
+              Write-Host "[+] Cloudflare WARP WireGuard reaches MiniWorld SEA relays!"
+              exit 0
+            }
+            Write-Host "[!] WARP US exit geo-filtered by SEA relay; disconnecting WARP and switching to Asia Split-Tunnel OpenVPN..."
+            & $warpExe --accept-tos disconnect 2>&1 | Out-Host
             Start-Sleep -Seconds 2
-            $st = (& $warpExe --accept-tos status 2>&1) -join " "
-            $trace = (curl.exe -s --max-time 5 https://www.cloudflare.com/cdn-cgi/trace) -join "`n"
-            Write-Host "[WARP $w] $st"
-            if ($trace -match "warp=(on|plus)") {
-              $warpOk = $true
+          }
+
+          Write-Host "[*] Step 2: Connecting Asia Split-Tunnel OpenVPN (only routing MiniWorld relay subnets)..."
+          choco install -y openvpn --no-progress --ignore-checksums 2>&1 | Out-Host
+          $ovpnExe = Get-ChildItem "C:\Program Files\OpenVPN\bin\openvpn.exe","C:\Program Files (x86)\OpenVPN\bin\openvpn.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $ovpnExe) { throw "openvpn.exe not found" }
+
+          $fetchAsia = @'
+          import urllib.request, base64, os, sys
+          req = urllib.request.Request("http://www.vpngate.net/api/iphone/", headers={"User-Agent": "Mozilla/5.0"})
+          raw = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", errors="ignore")
+          cands = []
+          for line in raw.splitlines():
+              if line.startswith("*") or line.startswith("#") or "," not in line:
+                  continue
+              cols = line.split(",")
+              if len(cols) < 15:
+                  continue
+              cc = cols[6].strip().upper()
+              score = int(cols[2]) if cols[2].isdigit() else 0
+              b64 = cols[14].strip()
+              if cc in ("JP", "KR", "SG", "VN", "TH", "TW", "HK") and b64:
+                  try:
+                      cfg = base64.b64decode(b64).decode("utf-8", errors="ignore")
+                      if "proto udp" in cfg or "proto tcp" in cfg:
+                          cands.append((score, cc, cols[1], cfg))
+                  except Exception:
+                      pass
+          cands.sort(key=lambda x: x[0], reverse=True)
+          out_dir = sys.argv[1]
+          os.makedirs(out_dir, exist_ok=True)
+          extra_routes = '\npull-filter ignore "redirect-gateway"\npull-filter ignore "dhcp-option"\nroute 43.0.0.0 255.0.0.0 vpn_gateway\nroute 49.51.0.0 255.255.0.0 vpn_gateway\nroute 101.32.0.0 255.252.0.0 vpn_gateway\nroute 119.28.0.0 255.254.0.0 vpn_gateway\nroute 129.226.0.0 255.255.0.0 vpn_gateway\nroute 150.109.0.0 255.255.0.0 vpn_gateway\nroute 170.106.0.0 255.255.0.0 vpn_gateway\ndata-ciphers AES-128-CBC:AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305\ndata-ciphers-fallback AES-128-CBC\n'
+          saved = 0
+          for idx, (sc, cc, ip, cfg) in enumerate(cands[:8]):
+              p = os.path.join(out_dir, f"asia_{idx}_{cc}_{ip}.ovpn")
+              with open(p, "w", encoding="utf-8") as f:
+                  f.write(cfg + extra_routes)
+              saved += 1
+          print(f"SAVED_OVPN={saved}")
+          '@
+          $fetchPy = "$env:RUNNER_TEMP\fetch_asia.py"
+          $ovpnDir = "$env:RUNNER_TEMP\ovpn_asia"
+          [System.IO.File]::WriteAllText($fetchPy, ($fetchAsia -replace '(?m)^          ',''), (New-Object System.Text.UTF8Encoding($false)))
+          python $fetchPy $ovpnDir
+
+          $connectedAsia = $false
+          foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn")) {
+            Write-Host "[*] Trying Asia tunnel: $($cfgFile.Name)"
+            $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
+            if (Test-Path $logFile) { Remove-Item $logFile -Force }
+            $vp = Start-Process -FilePath $ovpnExe -ArgumentList "--config","`"$($cfgFile.FullName)`"","--log","`"$logFile`"" -PassThru -WindowStyle Hidden
+            for ($t = 0; $t -lt 10; $t++) {
+              Start-Sleep -Seconds 2
+              if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
+                break
+              }
+            }
+            python $probePy
+            if ($LASTEXITCODE -eq 0) {
+              Write-Host "[+] Connected Asia Split-Tunnel via $($cfgFile.Name) -> RakNet 0x06 VERIFIED!"
+              $connectedAsia = $true
               break
             }
+            Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
           }
-          Write-Host $trace
-          if (-not $warpOk) {
-            throw "WARP_NOT_ACTIVE"
+          if (-not $connectedAsia) {
+            throw "RAKNET_0X06_UNREACHABLE_FROM_ALL_TUNNELS"
           }
 
       - name: Hydrate secrets, YouMe DLL, and optional auto-botmic state
