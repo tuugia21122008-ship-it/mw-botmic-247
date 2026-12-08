@@ -124,25 +124,38 @@ jobs:
         run: |
           $warpExe = "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
           if (-not (Test-Path $warpExe)) {
-            choco install -y warp --no-progress --ignore-checksums 2>&1 | Out-Host
+            $msi = "$env:RUNNER_TEMP\Cloudflare_WARP_x64.msi"
+            curl.exe -fsSL -o $msi "https://downloads.cloudflareclient.com/v1/download/windows/ga"
+            $mp = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i",$msi,"/qn","/norestart" -Wait -PassThru
+            Write-Host "[+] WARP MSI exit code: $($mp.ExitCode)"
           }
           if (-not (Test-Path $warpExe)) {
-            $msi = "$RUNNER_TEMP\Cloudflare_WARP_Release-x64.msi"
-            Invoke-WebRequest -Uri "https://1111-releases.cloudflareclient.com/win/Cloudflare_WARP_Release-x64.msi" -OutFile $msi -UseBasicParsing
-            Start-Process -FilePath "msiexec.exe" -ArgumentList "/i","`"$msi`"","/qn","/norestart" -Wait
+            throw "warp-cli.exe not found after MSI install"
           }
+          Set-Service -Name CloudflareWARP -StartupType Automatic -ErrorAction SilentlyContinue
           Start-Service -Name CloudflareWARP -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 3
+          Start-Sleep -Seconds 5
+          & $warpExe --accept-tos registration delete 2>$null | Out-Null
           & $warpExe --accept-tos registration new 2>&1 | Out-Host
           & $warpExe --accept-tos mode warp 2>&1 | Out-Host
           & $warpExe --accept-tos connect 2>&1 | Out-Host
-          for ($w = 0; $w -lt 15; $w++) {
+
+          $warpOk = $false
+          $trace = ""
+          for ($w = 0; $w -lt 20; $w++) {
             Start-Sleep -Seconds 2
             $st = (& $warpExe --accept-tos status 2>&1) -join " "
+            $trace = (curl.exe -s --max-time 5 https://www.cloudflare.com/cdn-cgi/trace) -join "`n"
             Write-Host "[WARP $w] $st"
-            if ($st -match "Connected") { break }
+            if ($trace -match "warp=(on|plus)") {
+              $warpOk = $true
+              break
+            }
           }
-          curl.exe -s https://www.cloudflare.com/cdn-cgi/trace | Select-String -Pattern "warp=|colo=|ip="
+          Write-Host $trace
+          if (-not $warpOk) {
+            throw "WARP_NOT_ACTIVE"
+          }
 
       - name: Hydrate secrets, YouMe DLL, and optional auto-botmic state
         if: steps.guard.outputs.skip != 'true'
