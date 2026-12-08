@@ -1,0 +1,146 @@
+name: MiniWorld 24/7 Bot & BotMic (Windows)
+run-name: "MW Bot & BotMic 24/7 (${{ inputs.room_uid || 'auto' }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      room_uid:
+        description: "UID phòng tự động nghe ?botmic khi khởi động (để trống nếu muốn tự gõ trên Discord)"
+        required: false
+        default: ""
+  schedule:
+    # Safety watchdog every 30 minutes in case a self-chained run was skipped.
+    - cron: "*/30 * * * *"
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: mw-bot-mic-247
+  cancel-in-progress: false
+
+jobs:
+  run-bot:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Check if another run is already active
+        id: guard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $active = (gh run list --workflow=bot_247.yml --status=in_progress --json databaseId --jq "[.[] | select(.databaseId != ${{ github.run_id }})] | length" 2>$null)
+          if (-not $active) { $active = "0" }
+          if ([int]$active -gt 0) {
+            "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host "Another Bot 24/7 run is already active; skipping."
+          } else {
+            "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Checkout repository
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.13
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Python Discord Voice & WASAPI dependencies
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "discord.py[voice]==2.7.1" "PyNaCl==1.5.0" "davey==0.1.7" "PyAudioWPatch==0.2.12.9"
+          # Ensure mw_bot.exe finds Python 3.13 at its expected path or via PATH
+          $pyPath = (Get-Command python).Source
+          $pyDir = Split-Path -Parent $pyPath
+          New-Item -ItemType Directory -Force -Path "C:\Users\PC\AppData\Local\Programs\Python\Python313" | Out-Null
+          Copy-Item -Path "$pyDir\*" -Destination "C:\Users\PC\AppData\Local\Programs\Python\Python313\" -Recurse -Force -ErrorAction SilentlyContinue
+
+      - name: Enable Windows Audio & install VB-Cable virtual speaker
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          Set-Service -Name AudioEndpointBuilder -StartupType Automatic -ErrorAction SilentlyContinue
+          Set-Service -Name Audiosrv -StartupType Automatic -ErrorAction SilentlyContinue
+          Start-Service -Name AudioEndpointBuilder -ErrorAction SilentlyContinue
+          Start-Service -Name Audiosrv -ErrorAction SilentlyContinue
+          choco install vb-cable -y --no-progress --ignore-checksums 2>&1 | Out-Host
+          Start-Sleep -Seconds 3
+          python -c "import pyaudiowpatch as p; pa=p.PyAudio(); print('Loopback devices:', [d['name'] for d in pa.get_loopback_device_info_generator()]); pa.terminate()"
+
+      - name: Hydrate secrets, YouMe DLL, and optional auto-botmic state
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          MW_BOT_POOL_JSON: ${{ secrets.MW_BOT_POOL_JSON }}
+          AUTO_ROOM_UID: ${{ inputs.room_uid || vars.MW_AUTO_BOTMIC_UID || '' }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DISCORD_TOKEN)) {
+            throw "Missing GitHub Secret: DISCORD_TOKEN"
+          }
+          [System.IO.File]::WriteAllText("$PWD\token.txt", $env:DISCORD_TOKEN.Trim(), (New-Object System.Text.UTF8Encoding($false)))
+          if (-not [string]::IsNullOrWhiteSpace($env:MW_BOT_POOL_JSON)) {
+            [System.IO.File]::WriteAllText("$PWD\mw_bot_pool.json", $env:MW_BOT_POOL_JSON, (New-Object System.Text.UTF8Encoding($false)))
+          }
+          $gameDir = Join-Path $env:APPDATA "miniworldOverseasgame"
+          New-Item -ItemType Directory -Force -Path $gameDir | Out-Null
+          Copy-Item -Path "$PWD\dll\youme_voice_engine.dll" -Destination "$gameDir\youme_voice_engine.dll" -Force
+
+          if (-not [string]::IsNullOrWhiteSpace($env:AUTO_ROOM_UID) -and $env:AUTO_ROOM_UID -match '^\d{4,12}$') {
+            $uid = [int64]$env:AUTO_ROOM_UID
+            $state = @{
+              active = $true
+              channel_id = "1486965252368105527"
+              message_id = ""
+              rid = "$uid"
+              room_owner = $uid
+              saved_ts = [double][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+              youme_channel = "${uid}_229546948ed9bc3008943cfed67b91e7"
+            } | ConvertTo-Json -Depth 4
+            [System.IO.File]::WriteAllText("$PWD\mw_voice_state.json", $state, (New-Object System.Text.UTF8Encoding($false)))
+            Write-Host "[+] Preloaded auto ?botmic room $uid"
+          }
+
+      - name: Run mw_bot.exe + Discord Voice Bridge (5h30m cycle)
+        id: botrun
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$PWD\mw_bot.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+          $deadline = (Get-Date).AddSeconds(19800)
+          while ((Get-Date) -lt $deadline) {
+            if ($p.HasExited) {
+              Write-Host "[!] mw_bot.exe exited early (code=$($p.ExitCode)), restarting in 5s..."
+              if (Test-Path "$PWD\bot_run.log") { Get-Content "$PWD\bot_run.log" -Tail 20 }
+              Start-Sleep -Seconds 5
+              $p = Start-Process -FilePath "$PWD\mw_bot.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+            }
+            Start-Sleep -Seconds 15
+          }
+          Write-Host "[*] 5h30m cycle complete, stopping mw_bot.exe cleanly..."
+          "stop" | Out-File -FilePath "$PWD\mw_voice_bridge.stop" -Encoding ascii
+          Start-Sleep -Seconds 2
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name mw_voice -Force -ErrorAction SilentlyContinue
+
+      - name: Self-trigger next 5h30m cycle
+        if: steps.botrun.outcome == 'success' && steps.guard.outputs.skip != 'true' && cancelled() == false
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          FWD_ROOM: ${{ inputs.room_uid || '' }}
+        run: |
+          if (-not [string]::IsNullOrWhiteSpace($env:FWD_ROOM)) {
+            gh workflow run bot_247.yml -f "room_uid=$env:FWD_ROOM"
+          } else {
+            gh workflow run bot_247.yml
+          }

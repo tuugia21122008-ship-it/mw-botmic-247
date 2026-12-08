@@ -1,0 +1,12 @@
+token.txt
+mw_bot_pool.json
+mw_session.json
+mw_alts_db.json
+mw_watch.json
+mw_radar.json
+mw_rooms_maps.json
+mw_s2_cache.tsv
+mw_voice_state.json
+*.log
+*.stop
+*.pid
