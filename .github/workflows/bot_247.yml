@@ -55,11 +55,7 @@ jobs:
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install "discord.py[voice]==2.7.1" "PyNaCl==1.5.0" "davey==0.1.7" "PyAudioWPatch==0.2.12.9" "yt-dlp"
-          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-            choco install -y ffmpeg --no-progress 2>&1 | Out-Host
-          }
+          python -m pip install --no-cache-dir -q "discord.py[voice]==2.7.1" "PyNaCl==1.5.0" "davey==0.1.7" "PyAudioWPatch==0.2.12.9" "yt-dlp"
           # Ensure mw_bot.exe finds Python 3.13 at its expected path or via PATH
           $pyPath = (Get-Command python).Source
           $pyDir = Split-Path -Parent $pyPath
@@ -187,36 +183,6 @@ jobs:
               print('[!] Self-test skipped (missing WASAPI cable pair)')
           pa.terminate()
           '@ | python -
-
-      - name: Setup Cloudflare WARP client
-        if: steps.guard.outputs.skip != 'true'
-        shell: pwsh
-        run: |
-          python "$PWD\raknet_probe.py"
-          if ($LASTEXITCODE -eq 0) {
-            "udp_ready=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            exit 0
-          }
-          $warpMsi = "$env:RUNNER_TEMP\warp.msi"
-          Invoke-WebRequest -Uri "https://downloads.cloudflareclient.com/v1/download/windows/ga" -OutFile $warpMsi -UseBasicParsing
-          Start-Process -FilePath "msiexec.exe" -ArgumentList "/i",$warpMsi,"/qn","/norestart" -Wait
-          Start-Sleep -Seconds 4
-          $warpCli = "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
-          if (Test-Path $warpCli) {
-            & $warpCli --accept-tos registration new 2>&1 | Out-Host
-            & $warpCli --accept-tos mode warp 2>&1 | Out-Host
-            & $warpCli --accept-tos protocol set WireGuard 2>&1 | Out-Host
-            & $warpCli --accept-tos connect 2>&1 | Out-Host
-            Start-Sleep -Seconds 6
-            & $warpCli --accept-tos status 2>&1 | Out-Host
-            python "$PWD\raknet_probe.py"
-            if ($LASTEXITCODE -eq 0) {
-              Write-Host "[+] WARP WireGuard verified!"
-              exit 0
-            }
-            & $warpCli --accept-tos disconnect 2>&1 | Out-Host
-            Start-Sleep -Seconds 2
-          }
 
       - name: Enable Asia Split-Tunnel OpenVPN for MiniWorld RakNet UDP
         if: steps.guard.outputs.skip != 'true'

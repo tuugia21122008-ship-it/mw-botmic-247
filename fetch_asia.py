@@ -59,27 +59,25 @@ def main() -> int:
             continue
         cc = cols[6].strip().upper()
         score = int(cols[2].strip()) if cols[2].strip().isdigit() else 0
-        ping_ms = int(cols[3].strip()) if cols[3].strip().isdigit() else 999
-        speed_bps = int(cols[4].strip()) if cols[4].strip().isdigit() else 0
         b64 = cols[14].strip()
-        if cc in ("SG", "JP", "HK", "TW", "KR", "VN", "TH", "MY", "ID") and b64:
+        if cc in ("VN", "SG", "TH", "HK", "TW", "MY", "ID", "JP", "KR") and b64:
             try:
                 cfg = base64.b64decode(b64).decode("utf-8", errors="ignore")
                 cleaned_lines = [
                     ln for ln in cfg.splitlines()
                     if not ln.strip().startswith(("redirect-gateway", "cipher ", "data-ciphers"))
                 ]
-                # From US GitHub runners -> MiniWorld SEA relays, high-bandwidth UDP nodes in SG/JP/KR/HK/TW give lowest RTT.
+                # Tier 0: VN residential (reliably passes MiniWorld UDP 51000+ on first try);
+                # Tier 1: SEA (SG/TH/HK/TW/MY/ID); Tier 2: JP/KR residential
+                tier = 0 if cc == "VN" else (1 if cc in ("SG", "TH", "HK", "TW", "MY", "ID") else 2)
                 is_udp = 0 if "proto udp" in cfg else 1
-                slow_pen = 0 if speed_bps >= 20_000_000 else (1 if speed_bps >= 5_000_000 else 2)
-                geo_tier = 0 if cc in ("SG", "JP", "HK", "TW", "KR") else (1 if cc == "VN" else 2)
-                cands.append((is_udp, slow_pen, geo_tier, ping_ms, -speed_bps, -score, cc, ip, "\n".join(cleaned_lines)))
+                cands.append((tier, is_udp, -score, cc, ip, "\n".join(cleaned_lines)))
             except Exception:
                 pass
 
-    cands.sort(key=lambda x: (x[0], x[1], x[2], x[3], x[4], x[5]))
+    cands.sort(key=lambda x: (x[0], x[1], x[2]))
     saved = 0
-    for idx, (is_udp, slow_pen, geo_tier, ping_ms, neg_spd, neg_sc, cc, ip, cfg) in enumerate(cands[:20]):
+    for idx, (tier, is_udp, neg_sc, cc, ip, cfg) in enumerate(cands[:16]):
         p = os.path.join(out_dir, f"asia_{idx:02d}_{cc}_{ip}.ovpn")
         with open(p, "w", encoding="utf-8") as f:
             f.write(cfg + "\n" + CLEAN_EXTRA_OVPN)
