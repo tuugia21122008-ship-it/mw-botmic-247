@@ -294,16 +294,76 @@ jobs:
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
         run: |
+          $ovpnExe = Get-ChildItem "C:\Program Files\OpenVPN\bin\openvpn.exe","C:\Program Files (x86)\OpenVPN\bin\openvpn.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          $subnets = @("43.0.0.0","49.51.0.0","101.32.0.0","119.28.0.0","124.156.0.0","129.226.0.0","150.109.0.0","162.62.0.0","170.106.0.0")
+          function Reconnect-AsiaVpn {
+            if (-not $ovpnExe) { return $false }
+            Write-Host "[vpn-watchdog] Reconnecting Asia Split-Tunnel OpenVPN..."
+            Get-Process -Name openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+            $ovpnDir = "$env:RUNNER_TEMP\ovpn_asia"
+            Remove-Item -Path "$ovpnDir\*.ovpn" -Force -ErrorAction SilentlyContinue
+            python "$PWD\fetch_asia.py" $ovpnDir | Out-Null
+            foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn" -ErrorAction SilentlyContinue | Select-Object -First 10)) {
+              foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+              $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
+              if (Test-Path $logFile) { Remove-Item $logFile -Force -ErrorAction SilentlyContinue }
+              $vp = Start-Process -FilePath $ovpnExe -ArgumentList "--config",$cfgFile.FullName,"--log",$logFile -PassThru -WindowStyle Hidden
+              $ready = $false
+              for ($t = 0; $t -lt 12; $t++) {
+                Start-Sleep -Seconds 1
+                if ($vp.HasExited) { break }
+                if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
+                  $ready = $true
+                  break
+                }
+              }
+              if ($ready) {
+                Start-Sleep -Milliseconds 1500
+                python "$PWD\raknet_probe.py"
+                if ($LASTEXITCODE -eq 0) {
+                  Write-Host "[vpn-watchdog] Recovered via $($cfgFile.Name) -> RakNet 0x06 OK!"
+                  return $true
+                }
+              }
+              if (-not $vp.HasExited) { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue }
+              foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+              Start-Sleep -Milliseconds 500
+            }
+            Write-Host "[vpn-watchdog] Failed to recover Asia VPN on this pass; will retry later."
+            return $false
+          }
+
           $p = Start-Process -FilePath "$PWD\mw_bot.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
           $deadline = (Get-Date).AddSeconds(19800)
           $printedVb = 0
+          $loopTick = 0
+          $vpnFailStreak = 0
           while ((Get-Date) -lt $deadline) {
+            $loopTick++
             if (Test-Path "$PWD\voice_bridge.log") {
               $lines = @(Get-Content "$PWD\voice_bridge.log")
               if ($lines.Count -lt $printedVb) { $printedVb = 0 }
               if ($lines.Count -gt $printedVb) {
                 $lines[$printedVb..($lines.Count - 1)] | ForEach-Object { Write-Host "[VB] $_" }
                 $printedVb = $lines.Count
+              }
+            }
+            if (($loopTick % 3) -eq 0) {
+              $ovpnAlive = @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count -gt 0
+              $probeOk = $false
+              if ($ovpnAlive) {
+                python "$PWD\raknet_probe.py" *> $null
+                $probeOk = ($LASTEXITCODE -eq 0)
+              }
+              if ($probeOk) {
+                $vpnFailStreak = 0
+              } else {
+                $vpnFailStreak++
+                if (-not $ovpnAlive -or $vpnFailStreak -ge 2) {
+                  $vpnFailStreak = 0
+                  Reconnect-AsiaVpn | Out-Null
+                }
               }
             }
             if ($p.HasExited) {
