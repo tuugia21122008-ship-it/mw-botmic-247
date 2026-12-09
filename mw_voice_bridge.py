@@ -289,7 +289,7 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                         missing_voice_streak = 0
                     else:
                         missing_voice_streak += 1
-                        if missing_voice_streak >= 4:
+                        if missing_voice_streak >= 15:
                             request_stop("mw_voice_exited")
                             break
                 if vc and not vc.is_connected():
