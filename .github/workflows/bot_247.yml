@@ -56,7 +56,10 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "discord.py[voice]==2.7.1" "PyNaCl==1.5.0" "davey==0.1.7" "PyAudioWPatch==0.2.12.9"
+          python -m pip install "discord.py[voice]==2.7.1" "PyNaCl==1.5.0" "davey==0.1.7" "PyAudioWPatch==0.2.12.9" "yt-dlp"
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install -y ffmpeg --no-progress 2>&1 | Out-Host
+          }
           # Ensure mw_bot.exe finds Python 3.13 at its expected path or via PATH
           $pyPath = (Get-Command python).Source
           $pyDir = Split-Path -Parent $pyPath
@@ -95,15 +98,45 @@ jobs:
           Write-Host "[+] VBCABLE_Setup_x64 exit code: $($p.ExitCode)"
           Start-Sleep -Seconds 3
 
+          # Install VB-Audio Hi-Fi Cable (Cable 2) so Discord->MiniWorld 2-way mic uses an isolated virtual cable (0 echo)
+          $hfZip = "$RUNNER_TEMP\hificable.zip"
+          $hfDir = "$RUNNER_TEMP\hificable"
+          try {
+            Invoke-WebRequest -Uri "https://download.vb-audio.com/Download_CABLE/HiFiCableAsioBridgeSetup_v1007.zip" -OutFile $hfZip -UseBasicParsing
+            Expand-Archive -Path $hfZip -DestinationPath $hfDir -Force
+            Get-ChildItem -Path $hfDir -Include "*.cat","*.sys","*.exe" -Recurse | ForEach-Object {
+              $sig = Get-AuthenticodeSignature $_.FullName
+              if ($sig -and $sig.SignerCertificate) {
+                foreach ($storeName in @("TrustedPublisher", "Root")) {
+                  $st = New-Object System.Security.Cryptography.X509Certificates.X509Store($storeName, "LocalMachine")
+                  $st.Open("ReadWrite")
+                  $st.Add($sig.SignerCertificate)
+                  $st.Close()
+                }
+              }
+            }
+            $hfSetup = Get-ChildItem -Path $hfDir -Filter "*Setup*x64*.exe" -Recurse | Select-Object -First 1
+            if (-not $hfSetup) { $hfSetup = Get-ChildItem -Path $hfDir -Filter "*Setup*.exe" -Recurse | Select-Object -First 1 }
+            if ($hfSetup) {
+              $p2 = Start-Process -FilePath $hfSetup.FullName -WorkingDirectory $hfSetup.DirectoryName -ArgumentList "-i","-h" -Wait -PassThru
+              Write-Host "[+] HiFiCable setup ($($hfSetup.Name)) exit code: $($p2.ExitCode)"
+              Start-Sleep -Seconds 3
+            }
+          } catch {
+            Write-Host "[!] HiFiCable optional install warning: $_"
+          }
+
           Restart-Service -Name AudioEndpointBuilder -Force -ErrorAction SilentlyContinue
           Restart-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 4
 
-          # Explicitly set CABLE Input as BOTH Default Console & Default Communication Playback device at 100% unmuted
+          # Cable 1 ('CABLE Input') = Default Playback (YouMe listener -> Discord)
+          # Cable 2 ('Hi-Fi Cable Output') = Default Recording (Discord mic -> Hi-Fi Cable Input -> YouMe talker)
           Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -ErrorAction SilentlyContinue | Out-Null
           Install-Module -Name AudioDeviceCmdlets -Force -SkipPublisherCheck -ErrorAction SilentlyContinue
           Import-Module AudioDeviceCmdlets -ErrorAction SilentlyContinue
-          $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE*" } | Select-Object -First 1
+          $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE Input*" -and $_.Name -notlike "*Hi-Fi*" } | Select-Object -First 1
+          if (-not $playDev) { $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE*" } | Select-Object -First 1 }
           if ($playDev) {
             Set-AudioDevice -ID $playDev.ID -DefaultOnly -ErrorAction SilentlyContinue | Out-Null
             Set-AudioDevice -ID $playDev.ID -CommunicationOnly -ErrorAction SilentlyContinue | Out-Null
@@ -111,7 +144,8 @@ jobs:
             Set-AudioDevice -PlaybackMute $false -ErrorAction SilentlyContinue | Out-Null
             Write-Host "[+] Set Default + Communication Playback Device: $($playDev.Name) (Volume=100%, Mute=False)"
           }
-          $recDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Recording" -and $_.Name -like "*CABLE*" } | Select-Object -First 1
+          $recDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Recording" -and $_.Name -like "*Hi-Fi*" } | Select-Object -First 1
+          if (-not $recDev) { $recDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Recording" -and $_.Name -like "*CABLE*" } | Select-Object -First 1 }
           if ($recDev) {
             Set-AudioDevice -ID $recDev.ID -DefaultOnly -ErrorAction SilentlyContinue | Out-Null
             Set-AudioDevice -ID $recDev.ID -CommunicationOnly -ErrorAction SilentlyContinue | Out-Null

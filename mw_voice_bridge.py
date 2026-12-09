@@ -11,17 +11,21 @@ import json
 import logging
 import os
 import signal
+import struct
 import subprocess
 import sys
 import threading
 import time
 
+import davey
 import discord
+import nacl.secret
 import pyaudiowpatch as pyaudio
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(BASE_DIR, "voice_bridge.log")
 STOP_FILE_DEFAULT = os.path.join(BASE_DIR, "mw_voice_bridge.stop")
+TALK_STATE_PATH = os.path.join(BASE_DIR, "mw_voice_talk.json")
 FRAME_BYTES = 3840  # 20ms @ 48000Hz, 2ch, 16-bit PCM
 SILENCE_FRAME = b"\x00" * FRAME_BYTES
 
@@ -221,6 +225,237 @@ class WasapiLoopbackSource(discord.AudioSource):
         log(f"[audio] Closed WASAPI loopback (frames_emitted={self._frames_emitted})")
 
 
+class DiscordToYouMeReceiver:
+    """Receives Discord Voice RTP+AEAD+DAVE Opus packets from allowed speaker and plays PCM to Hi-Fi Cable Input."""
+
+    def __init__(self, vc: discord.VoiceClient) -> None:
+        self._vc = vc
+        self._conn = getattr(vc, "_connection", None)
+        self._ssrc_to_uid: dict[int, int] = {}
+        self._decoders: dict[int, discord.opus.Decoder] = {}
+        self._active = False
+        self._allowed_uid = 0
+        self._rx_pkts = 0
+        self._pcm_frames = 0
+        self._err_count = 0
+        self._pa = None
+        self._out_stream = None
+        self._out_rate = 48000
+        self._rate_state = None
+        self._out_lock = threading.Lock()
+        self._listener_attached = False
+        self._ws_hooked = False
+        self._attach_hooks()
+
+    def _attach_hooks(self) -> None:
+        if self._conn is None:
+            return
+        try:
+            self._conn.add_socket_listener(self._on_udp_packet)
+            self._listener_attached = True
+        except Exception as exc:
+            log(f"[talk_rx] add_socket_listener failed: {exc}")
+        self._hook_ws()
+
+    def _hook_ws(self) -> None:
+        ws = getattr(self._conn, "ws", None)
+        if ws is None or getattr(ws, "_mw_talk_hooked", False):
+            return
+        orig_recv = ws.received_message
+
+        async def wrapped_recv(msg):
+            try:
+                if isinstance(msg, dict) and msg.get("op") == 5:
+                    d = msg.get("d") or {}
+                    ssrc = d.get("ssrc")
+                    uid = d.get("user_id")
+                    if ssrc is not None and uid is not None:
+                        self._ssrc_to_uid[int(ssrc)] = int(uid)
+            except Exception:
+                pass
+            return await orig_recv(msg)
+
+        ws.received_message = wrapped_recv
+        ws._mw_talk_hooked = True
+        self._ws_hooked = True
+
+    def _ensure_output_stream(self) -> bool:
+        if self._out_stream is not None:
+            return True
+        try:
+            self._pa = pyaudio.PyAudio()
+            target = None
+            # Prefer Cable 2 ('Hi-Fi Cable Input') so Discord voice never echoes back into Cable 1 ('CABLE Input').
+            for i in range(self._pa.get_device_count()):
+                info = self._pa.get_device_info_by_index(i)
+                if int(info.get("maxOutputChannels", 0)) > 0:
+                    nm = str(info.get("name", "")).lower()
+                    if "hi-fi cable input" in nm or "hifi cable input" in nm:
+                        target = info
+                        break
+            if target is None:
+                for i in range(self._pa.get_device_count()):
+                    info = self._pa.get_device_info_by_index(i)
+                    if int(info.get("maxOutputChannels", 0)) > 0:
+                        nm = str(info.get("name", "")).lower()
+                        if "hi-fi" in nm or "cable-a" in nm or "vb-audio" in nm:
+                            if "cable input (vb-audio virtual cable)" not in nm:
+                                target = info
+                                break
+            if target is None:
+                log("[talk_rx] No secondary virtual cable ('Hi-Fi Cable Input') found for 2-way mic!")
+                self._pa.terminate()
+                self._pa = None
+                return False
+            idx = int(target["index"])
+            rate = int(round(target.get("defaultSampleRate", 48000)))
+            for try_rate in ([rate] + [r for r in (48000, 44100) if r != rate]):
+                try:
+                    self._out_stream = self._pa.open(
+                        format=pyaudio.paInt16,
+                        channels=2,
+                        rate=try_rate,
+                        output=True,
+                        output_device_index=idx,
+                        frames_per_buffer=int(try_rate * 0.02),
+                    )
+                    self._out_rate = try_rate
+                    log(f"[talk_rx] Opened 2-way mic output: idx={idx} name='{target['name']}' rate={try_rate}")
+                    return True
+                except Exception:
+                    pass
+            self._pa.terminate()
+            self._pa = None
+        except Exception as exc:
+            log(f"[talk_rx] Output stream open error: {exc}")
+        return False
+
+    def _close_output_stream(self) -> None:
+        with self._out_lock:
+            try:
+                if self._out_stream is not None:
+                    self._out_stream.stop_stream()
+                    self._out_stream.close()
+            except Exception:
+                pass
+            self._out_stream = None
+            try:
+                if self._pa is not None:
+                    self._pa.terminate()
+            except Exception:
+                pass
+            self._pa = None
+            self._rate_state = None
+
+    def sync_state(self) -> None:
+        self._hook_ws()
+        want_active = False
+        want_uid = 0
+        try:
+            if os.path.exists(TALK_STATE_PATH):
+                with open(TALK_STATE_PATH, "r", encoding="utf-8") as f:
+                    st = json.load(f)
+                want_active = bool(st.get("active", False))
+                u = str(st.get("user_id", "")).strip()
+                if u.isdigit():
+                    want_uid = int(u)
+        except Exception:
+            pass
+        if want_active != self._active or want_uid != self._allowed_uid:
+            self._active = want_active
+            self._allowed_uid = want_uid
+            if want_active:
+                self._ensure_output_stream()
+                log(f"[talk_rx] Enabled Discord->YouMe mic relay (allowed_uid={want_uid})")
+            else:
+                self._close_output_stream()
+                log("[talk_rx] Disabled Discord->YouMe mic relay")
+
+    def _on_udp_packet(self, data: bytes) -> None:
+        if not self._active or not data or len(data) < 20:
+            return
+        # Ignore RTCP (200..204) and non-RTPv2
+        b0 = data[0]
+        pt = data[1] & 0x7F
+        if (b0 >> 6) != 2 or pt != 120:
+            return
+        try:
+            ssrc = struct.unpack_from(">I", data, 8)[0]
+            uid = self._ssrc_to_uid.get(ssrc, 0)
+            if self._allowed_uid and uid and uid != self._allowed_uid:
+                return
+            if self._allowed_uid and uid == 0:
+                return
+
+            cc = b0 & 0x0F
+            has_ext = bool(b0 & 0x10)
+            hdr_len = 12 + cc * 4
+            if has_ext:
+                if len(data) < hdr_len + 4:
+                    return
+                ext_words = struct.unpack_from(">H", data, hdr_len + 2)[0]
+                aad_len = hdr_len + 4
+            else:
+                ext_words = 0
+                aad_len = hdr_len
+
+            secret_key = getattr(self._conn, "secret_key", None)
+            mode = getattr(self._conn, "mode", "")
+            if not secret_key or "xchacha20_poly1305" not in mode:
+                return
+            if len(data) < aad_len + 20:
+                return
+
+            aad = data[:aad_len]
+            nonce = bytearray(24)
+            nonce[:4] = data[-4:]
+            ciphertext = data[aad_len:-4]
+            box = nacl.secret.Aead(bytes(secret_key))
+            plain = box.decrypt(ciphertext, aad, bytes(nonce))
+            if has_ext:
+                ext_bytes = ext_words * 4
+                if len(plain) < ext_bytes:
+                    return
+                opus = plain[ext_bytes:]
+            else:
+                opus = plain
+            if not opus:
+                return
+
+            ds = getattr(self._conn, "dave_session", None)
+            if ds is not None and getattr(ds, "ready", False) and uid:
+                opus = ds.decrypt(uid, davey.MediaType.audio, opus)
+                if not opus:
+                    return
+
+            self._rx_pkts += 1
+            dec = self._decoders.get(ssrc)
+            if dec is None:
+                dec = discord.opus.Decoder()
+                self._decoders[ssrc] = dec
+            pcm = dec.decode(opus, fec=False)
+            if not pcm:
+                return
+            with self._out_lock:
+                if self._out_stream is not None:
+                    if self._out_rate != 48000:
+                        pcm, self._rate_state = audioop.ratecv(pcm, 2, 2, 48000, self._out_rate, self._rate_state)
+                    self._out_stream.write(pcm)
+                    self._pcm_frames += 1
+        except Exception:
+            self._err_count += 1
+
+    def cleanup(self) -> None:
+        self._active = False
+        if self._listener_attached and self._conn is not None:
+            try:
+                self._conn.remove_socket_listener(self._on_udp_packet)
+            except Exception:
+                pass
+            self._listener_attached = False
+        self._close_output_stream()
+
+
 async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: bool, max_duration: float) -> int:
     intents = discord.Intents.none()
     intents.guilds = True
@@ -254,6 +489,7 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
 
         vc = None
         source = None
+        receiver = None
         try:
             vc = await ch.connect(timeout=20.0, reconnect=True, self_deaf=False, self_mute=False)
             dave_ver = getattr(getattr(vc, "_connection", None), "dave_protocol_version", None)
@@ -261,21 +497,29 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
             source = WasapiLoopbackSource()
             vc.play(source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
             log("[+] Streaming WASAPI loopback -> Discord Voice")
+            receiver = DiscordToYouMeReceiver(vc)
 
             missing_voice_streak = 0
             tick = 0
             while not stop_event.is_set():
                 await asyncio.sleep(1.0)
                 tick += 1
+                if receiver is not None:
+                    receiver.sync_state()
                 if tick % 5 == 0 and source is not None and vc is not None:
                     conn = getattr(vc, "_connection", None)
                     ds = getattr(conn, "dave_session", None)
+                    talk_info = (
+                        f" talk_active={receiver._active} talk_rx={receiver._rx_pkts} talk_pcm={receiver._pcm_frames} talk_err={receiver._err_count}"
+                        if (receiver is not None and receiver._active)
+                        else ""
+                    )
                     log(
                         f"[stat] connected={vc.is_connected()} playing={vc.is_playing()} "
                         f"can_enc={getattr(conn, 'can_encrypt', None)} dave_ready={getattr(ds, 'ready', None) if ds else None} "
                         f"dave_ver={getattr(conn, 'dave_protocol_version', None)} "
                         f"frames={source._frames_emitted} audio_frames={source._non_silent_frames} "
-                        f"peak_rms={source._recent_max_rms} q={len(source._frames)}"
+                        f"peak_rms={source._recent_max_rms} q={len(source._frames)}{talk_info}"
                     )
                     source._recent_max_rms = 0
                 if stop_file and os.path.exists(stop_file):
@@ -301,6 +545,11 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
             try:
                 if vc and vc.is_playing():
                     vc.stop()
+            except Exception:
+                pass
+            try:
+                if receiver is not None:
+                    receiver.cleanup()
             except Exception:
                 pass
             try:
