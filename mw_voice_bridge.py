@@ -80,16 +80,45 @@ class WasapiLoopbackSource(discord.AudioSource):
         self._recent_max_rms = 0
 
         loopback = None
-        # 1) Prefer VB-Cable WASAPI Loopback ('CABLE Input ... [Loopback]') if present (headless cloud / dedicated virtual cable)
+        wasapi_idx = None
         try:
-            for cand in self._pa.get_loopback_device_info_generator():
-                if "cable" in str(cand.get("name", "")).lower():
-                    loopback = cand
+            for hi in range(self._pa.get_host_api_count()):
+                hinfo = self._pa.get_host_api_info_by_index(hi)
+                if "wasapi" in str(hinfo.get("name", "")).lower():
+                    wasapi_idx = int(hinfo.get("index", hi))
                     break
         except Exception:
             pass
 
-        # 2) Otherwise use system default WASAPI loopback (local PC speakers/headset)
+        # 1) On headless cloud / VB-Cable rigs, prefer dedicated VB-Cable Recording pin ('CABLE Output')
+        # on WASAPI because VB-Cable's kernel driver mirrors ALL audio (WASAPI + DirectSound + WaveOut)
+        # played into CABLE Input directly to CABLE Output, avoiding silent WASAPI loopback on Windows Server.
+        try:
+            for i in range(self._pa.get_device_count()):
+                info = self._pa.get_device_info_by_index(i)
+                nm = str(info.get("name", "")).lower()
+                if (
+                    int(info.get("maxInputChannels", 0)) > 0
+                    and "cable output" in nm
+                    and not bool(info.get("isLoopbackDevice", False))
+                    and (wasapi_idx is None or int(info.get("hostApi", -1)) == wasapi_idx)
+                ):
+                    loopback = info
+                    break
+        except Exception:
+            pass
+
+        # 2) Fallback to VB-Cable WASAPI Loopback ('CABLE Input ... [Loopback]') if present
+        if loopback is None:
+            try:
+                for cand in self._pa.get_loopback_device_info_generator():
+                    if "cable" in str(cand.get("name", "")).lower():
+                        loopback = cand
+                        break
+            except Exception:
+                pass
+
+        # 3) Otherwise use system default WASAPI loopback (local PC speakers/headset)
         if loopback is None:
             try:
                 loopback = self._pa.get_default_wasapi_loopback()

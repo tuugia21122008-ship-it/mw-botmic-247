@@ -99,24 +99,55 @@ jobs:
           Restart-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 4
 
-          # Explicitly set CABLE Input as Windows Default Playback + Communication device at 100% unmuted
+          # Explicitly set CABLE Input as BOTH Default Console & Default Communication Playback device at 100% unmuted
           Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -ErrorAction SilentlyContinue | Out-Null
           Install-Module -Name AudioDeviceCmdlets -Force -SkipPublisherCheck -ErrorAction SilentlyContinue
           Import-Module AudioDeviceCmdlets -ErrorAction SilentlyContinue
           $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE*" } | Select-Object -First 1
           if ($playDev) {
-            Set-AudioDevice -ID $playDev.ID -ErrorAction SilentlyContinue | Out-Null
+            Set-AudioDevice -ID $playDev.ID -DefaultOnly -ErrorAction SilentlyContinue | Out-Null
+            Set-AudioDevice -ID $playDev.ID -CommunicationOnly -ErrorAction SilentlyContinue | Out-Null
             Set-AudioDevice -PlaybackVolume 100 -ErrorAction SilentlyContinue | Out-Null
             Set-AudioDevice -PlaybackMute $false -ErrorAction SilentlyContinue | Out-Null
-            Write-Host "[+] Set Default Playback Device: $($playDev.Name) (Volume=100%, Mute=False)"
+            Write-Host "[+] Set Default + Communication Playback Device: $($playDev.Name) (Volume=100%, Mute=False)"
           }
           $recDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Recording" -and $_.Name -like "*CABLE*" } | Select-Object -First 1
           if ($recDev) {
-            Set-AudioDevice -ID $recDev.ID -ErrorAction SilentlyContinue | Out-Null
-            Write-Host "[+] Set Default Recording Device: $($recDev.Name)"
+            Set-AudioDevice -ID $recDev.ID -DefaultOnly -ErrorAction SilentlyContinue | Out-Null
+            Set-AudioDevice -ID $recDev.ID -CommunicationOnly -ErrorAction SilentlyContinue | Out-Null
+            Set-AudioDevice -RecordingVolume 100 -ErrorAction SilentlyContinue | Out-Null
+            Set-AudioDevice -RecordingMute $false -ErrorAction SilentlyContinue | Out-Null
+            Write-Host "[+] Set Default + Communication Recording Device: $($recDev.Name) (Volume=100%, Mute=False)"
           }
 
-          python -c "import pyaudiowpatch as p; pa=p.PyAudio(); devs=[pa.get_device_info_by_index(i) for i in range(pa.get_device_count())]; print('ALL DEVICES:', [(d['index'], d['name'], d['maxInputChannels'], d['maxOutputChannels']) for d in devs]); lbs=list(pa.get_loopback_device_info_generator()); print('LOOPBACKS:', [d['name'] for d in lbs]); pa.terminate(); assert any('cable' in str(d['name']).lower() for d in devs), 'VB_CABLE_NOT_INSTALLED'"
+          @'
+          import audioop, math, struct, threading
+          import pyaudiowpatch as p
+          pa = p.PyAudio()
+          devs = [pa.get_device_info_by_index(i) for i in range(pa.get_device_count())]
+          print('ALL DEVICES:', [(d['index'], d['name'], d['maxInputChannels'], d['maxOutputChannels']) for d in devs])
+          lbs = list(pa.get_loopback_device_info_generator())
+          print('LOOPBACKS:', [d['name'] for d in lbs])
+          assert any('cable' in str(d['name']).lower() for d in devs), 'VB_CABLE_NOT_INSTALLED'
+          wasapi = [pa.get_host_api_info_by_index(i)['index'] for i in range(pa.get_host_api_count()) if 'wasapi' in pa.get_host_api_info_by_index(i)['name'].lower()]
+          wid = wasapi[0] if wasapi else -1
+          out_d = next((d for d in devs if d['maxOutputChannels'] > 0 and 'cable input' in d['name'].lower() and d['hostApi'] == wid), None)
+          in_d = next((d for d in devs if d['maxInputChannels'] > 0 and 'cable output' in d['name'].lower() and d['hostApi'] == wid and not d.get('isLoopbackDevice')), None)
+          if out_d and in_d:
+              tone = b''.join(struct.pack('<hh', int(12000 * math.sin(2 * math.pi * 440 * n / 48000)), int(12000 * math.sin(2 * math.pi * 440 * n / 48000))) for n in range(48000))
+              st_in = pa.open(format=p.paInt16, channels=2, rate=48000, input=True, input_device_index=in_d['index'], frames_per_buffer=960)
+              st_out = pa.open(format=p.paInt16, channels=2, rate=48000, output=True, output_device_index=out_d['index'], frames_per_buffer=960)
+              t = threading.Thread(target=lambda: st_out.write(tone))
+              t.start()
+              cap = [audioop.rms(st_in.read(960, exception_on_overflow=False), 2) for _ in range(30)]
+              t.join()
+              st_out.close()
+              st_in.close()
+              print(f"[+] VB-CABLE SELF-TEST: out={out_d['index']} -> in={in_d['index']} max_rms={max(cap) if cap else 0}")
+          else:
+              print('[!] Self-test skipped (missing WASAPI cable pair)')
+          pa.terminate()
+          '@ | python -
 
       - name: Setup Cloudflare WARP client
         if: steps.guard.outputs.skip != 'true'
@@ -223,6 +254,12 @@ jobs:
           } elseif (-not [string]::IsNullOrWhiteSpace($env:MW_BOT_POOL_JSON)) {
             [System.IO.File]::WriteAllText("$PWD\mw_bot_pool.json", $env:MW_BOT_POOL_JSON, (New-Object System.Text.UTF8Encoding($false)))
           }
+
+          # Allow mw_bot.exe and mw_voice.exe UDP traffic through Windows Firewall
+          New-NetFirewallRule -DisplayName "mw_bot_all_in" -Direction Inbound -Program "$PWD\mw_bot.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_bot_all_out" -Direction Outbound -Program "$PWD\mw_bot.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_voice_all_in" -Direction Inbound -Program "$PWD\mw_voice.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_voice_all_out" -Direction Outbound -Program "$PWD\mw_voice.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
 
           $gameDir = Join-Path $env:APPDATA "miniworldOverseasgame"
           New-Item -ItemType Directory -Force -Path $gameDir | Out-Null
