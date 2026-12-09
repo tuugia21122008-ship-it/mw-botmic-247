@@ -94,33 +94,40 @@ class WasapiLoopbackSource(discord.AudioSource):
                 seen_idx.add(idx)
                 candidates.append(dev_info)
 
-        # 1) Prefer VB-Cable WASAPI Loopback ('CABLE Input ... [Loopback]') — verified working on Windows Server
+        # 1) Prefer Cable 1 WASAPI Loopback ('CABLE Input (VB-Audio Virtual Cable) [Loopback]'), NEVER Hi-Fi Cable (Cable 2).
         try:
             for cand in self._pa.get_loopback_device_info_generator():
-                if "cable" in str(cand.get("name", "")).lower():
+                nm = str(cand.get("name", "")).lower()
+                if "cable input" in nm and "hi-fi" not in nm and "hifi" not in nm:
                     add_cand(cand)
         except Exception:
             pass
 
-        # 2) Fallback: default WASAPI loopback (local PC speakers/headset)
+        # 2) Fallback: default WASAPI loopback (local PC speakers/headset or Cable 1 default playback)
         try:
-            add_cand(self._pa.get_default_wasapi_loopback())
+            def_lb = self._pa.get_default_wasapi_loopback()
+            if def_lb and "hi-fi" not in str(def_lb.get("name", "")).lower() and "hifi" not in str(def_lb.get("name", "")).lower():
+                add_cand(def_lb)
         except Exception as exc1:
             log(f"[audio] get_default_wasapi_loopback failed ({exc1}), scanning fallbacks...")
 
-        # 3) Fallback: any other WASAPI loopback
+        # 3) Fallback: any other non-Hi-Fi WASAPI loopback
         try:
             for cand in self._pa.get_loopback_device_info_generator():
-                add_cand(cand)
+                nm = str(cand.get("name", "")).lower()
+                if "hi-fi" not in nm and "hifi" not in nm:
+                    add_cand(cand)
         except Exception:
             pass
 
-        # 4) Fallback: VB-Cable Recording pin ('CABLE Output') or Stereo Mix
+        # 4) Fallback: VB-Cable Recording pin ('CABLE Output', not Hi-Fi) or Stereo Mix
         try:
             for i in range(self._pa.get_device_count()):
                 info = self._pa.get_device_info_by_index(i)
                 if int(info.get("maxInputChannels", 0)) > 0:
                     nm = str(info.get("name", "")).lower()
+                    if "hi-fi" in nm or "hifi" in nm:
+                        continue
                     if "cable output" in nm or "cable" in nm or "stereo mix" in nm:
                         add_cand(info)
         except Exception:
