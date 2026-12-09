@@ -74,7 +74,7 @@ class WasapiLoopbackSource(discord.AudioSource):
     def __init__(self) -> None:
         self._pa = pyaudio.PyAudio()
         self._buf = bytearray()
-        self._frames: collections.deque[bytes] = collections.deque(maxlen=15)
+        self._frames: collections.deque[bytes] = collections.deque(maxlen=25)
         self._lock = threading.Lock()
         self._closed = False
         self._rate_state = None
@@ -194,15 +194,20 @@ class WasapiLoopbackSource(discord.AudioSource):
         if self._closed:
             return b""
         self._frames_emitted += 1
+        fr = None
         with self._lock:
+            # Keep latency tight on VM jitter spikes: if backlog > 12 frames (240ms), drop oldest excess.
+            while len(self._frames) > 12:
+                self._frames.popleft()
             if self._frames:
                 fr = self._frames.popleft()
-                rms = audioop.rms(fr, 2)
-                if rms > 20:
-                    self._non_silent_frames += 1
-                if rms > self._recent_max_rms:
-                    self._recent_max_rms = rms
-                return fr
+        if fr is not None:
+            rms = audioop.rms(fr, 2)
+            if rms > 20:
+                self._non_silent_frames += 1
+            if rms > self._recent_max_rms:
+                self._recent_max_rms = rms
+            return fr
         return SILENCE_FRAME
 
     def is_opus(self) -> bool:
@@ -256,6 +261,19 @@ class DiscordToYouMeReceiver:
         except Exception as exc:
             log(f"[talk_rx] add_socket_listener failed: {exc}")
         self._hook_ws()
+
+    def reattach(self, vc: discord.VoiceClient) -> None:
+        old_conn = self._conn
+        if self._listener_attached and old_conn is not None:
+            try:
+                old_conn.remove_socket_listener(self._on_udp_packet)
+            except Exception:
+                pass
+            self._listener_attached = False
+        self._vc = vc
+        self._conn = getattr(vc, "_connection", None)
+        self._ws_hooked = False
+        self._attach_hooks()
 
     def _hook_ws(self) -> None:
         ws = getattr(self._conn, "ws", None)
@@ -491,37 +509,78 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
         source = None
         receiver = None
         try:
-            vc = await ch.connect(timeout=20.0, reconnect=True, self_deaf=False, self_mute=False)
-            dave_ver = getattr(getattr(vc, "_connection", None), "dave_protocol_version", None)
-            log(f"[+] Connected to voice channel '{ch.name}' ({ch.id}) dave_ver={dave_ver}")
             source = WasapiLoopbackSource()
-            vc.play(source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
-            log("[+] Streaming WASAPI loopback -> Discord Voice")
-            receiver = DiscordToYouMeReceiver(vc)
+
+            async def connect_and_play() -> discord.VoiceClient:
+                nonlocal receiver
+                new_vc = await ch.connect(timeout=20.0, reconnect=True, self_deaf=False, self_mute=False)
+                dave_ver = getattr(getattr(new_vc, "_connection", None), "dave_protocol_version", None)
+                log(f"[+] Connected to voice channel '{ch.name}' ({ch.id}) dave_ver={dave_ver}")
+                if not new_vc.is_playing():
+                    new_vc.play(source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
+                log("[+] Streaming WASAPI loopback -> Discord Voice")
+                if receiver is None:
+                    receiver = DiscordToYouMeReceiver(new_vc)
+                else:
+                    receiver.reattach(new_vc)
+                return new_vc
+
+            vc = await connect_and_play()
 
             missing_voice_streak = 0
+            disconnected_streak = 0
+            dave_stuck_streak = 0
+            reconnect_fail_streak = 0
             tick = 0
             while not stop_event.is_set():
                 await asyncio.sleep(1.0)
                 tick += 1
                 if receiver is not None:
                     receiver.sync_state()
+
+                is_conn = bool(vc and vc.is_connected())
+                conn = getattr(vc, "_connection", None) if vc else None
+                ds = getattr(conn, "dave_session", None) if conn else None
+                dave_ver = getattr(conn, "dave_protocol_version", None) if conn else None
+                can_enc = getattr(conn, "can_encrypt", None) if conn else None
+                dave_ready = (getattr(ds, "ready", None) if ds else None) if conn else None
+
+                if is_conn:
+                    if disconnected_streak > 0:
+                        log(f"[+] Voice client recovered after {disconnected_streak}s disconnect")
+                        disconnected_streak = 0
+                        reconnect_fail_streak = 0
+                        if receiver is not None:
+                            receiver.reattach(vc)
+                    if not vc.is_playing() and source is not None and not source._closed:
+                        try:
+                            vc.play(source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
+                            log("[+] Resumed WASAPI loopback player after reconnect")
+                        except Exception as play_err:
+                            log(f"[!] Resume player failed: {play_err}")
+                    if isinstance(dave_ver, int) and dave_ver >= 1 and (can_enc is False or dave_ready is False):
+                        dave_stuck_streak += 1
+                    else:
+                        dave_stuck_streak = 0
+                else:
+                    disconnected_streak += 1
+                    dave_stuck_streak = 0
+
                 if tick % 5 == 0 and source is not None and vc is not None:
-                    conn = getattr(vc, "_connection", None)
-                    ds = getattr(conn, "dave_session", None)
                     talk_info = (
                         f" talk_active={receiver._active} talk_rx={receiver._rx_pkts} talk_pcm={receiver._pcm_frames} talk_err={receiver._err_count}"
                         if (receiver is not None and receiver._active)
                         else ""
                     )
                     log(
-                        f"[stat] connected={vc.is_connected()} playing={vc.is_playing()} "
-                        f"can_enc={getattr(conn, 'can_encrypt', None)} dave_ready={getattr(ds, 'ready', None) if ds else None} "
-                        f"dave_ver={getattr(conn, 'dave_protocol_version', None)} "
+                        f"[stat] connected={is_conn} playing={vc.is_playing()} "
+                        f"can_enc={can_enc} dave_ready={dave_ready} "
+                        f"dave_ver={dave_ver} "
                         f"frames={source._frames_emitted} audio_frames={source._non_silent_frames} "
                         f"peak_rms={source._recent_max_rms} q={len(source._frames)}{talk_info}"
                     )
                     source._recent_max_rms = 0
+
                 if stop_file and os.path.exists(stop_file):
                     request_stop("stop_file")
                     break
@@ -536,9 +595,42 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                         if missing_voice_streak >= 15:
                             request_stop("mw_voice_exited")
                             break
-                if vc and not vc.is_connected():
-                    log("[!] Voice client disconnected unexpectedly")
-                    break
+
+                need_hard_reconnect = False
+                reconnect_reason = ""
+                if dave_stuck_streak >= 12:
+                    need_hard_reconnect = True
+                    reconnect_reason = f"dave_stuck_{dave_stuck_streak}s(can_enc={can_enc},dave_ready={dave_ready})"
+                elif disconnected_streak >= 15:
+                    need_hard_reconnect = True
+                    reconnect_reason = f"disconnected_{disconnected_streak}s"
+
+                if need_hard_reconnect:
+                    log(f"[!] Triggering clean voice reconnect: {reconnect_reason}")
+                    try:
+                        if vc and vc.is_playing():
+                            vc.stop()
+                    except Exception:
+                        pass
+                    try:
+                        if vc is not None:
+                            await vc.disconnect(force=True)
+                    except Exception:
+                        pass
+                    vc = None
+                    disconnected_streak = 0
+                    dave_stuck_streak = 0
+                    await asyncio.sleep(1.5)
+                    try:
+                        vc = await connect_and_play()
+                        reconnect_fail_streak = 0
+                    except Exception as rerr:
+                        reconnect_fail_streak += 1
+                        log(f"[!] Voice reconnect attempt #{reconnect_fail_streak} failed: {rerr}")
+                        if reconnect_fail_streak >= 5:
+                            log("[!] Too many voice reconnect failures, exiting bridge")
+                            break
+                        await asyncio.sleep(3.0)
         except Exception as exc:
             log(f"[!] Voice bridge error: {exc}")
         finally:
