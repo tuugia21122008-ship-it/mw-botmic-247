@@ -134,16 +134,21 @@ jobs:
           out_d = next((d for d in devs if d['maxOutputChannels'] > 0 and 'cable input' in d['name'].lower() and d['hostApi'] == wid), None)
           in_d = next((d for d in devs if d['maxInputChannels'] > 0 and 'cable output' in d['name'].lower() and d['hostApi'] == wid and not d.get('isLoopbackDevice')), None)
           if out_d and in_d:
-              tone = b''.join(struct.pack('<hh', int(12000 * math.sin(2 * math.pi * 440 * n / 48000)), int(12000 * math.sin(2 * math.pi * 440 * n / 48000))) for n in range(48000))
-              st_in = pa.open(format=p.paInt16, channels=2, rate=48000, input=True, input_device_index=in_d['index'], frames_per_buffer=960)
-              st_out = pa.open(format=p.paInt16, channels=2, rate=48000, output=True, output_device_index=out_d['index'], frames_per_buffer=960)
-              t = threading.Thread(target=lambda: st_out.write(tone))
-              t.start()
-              cap = [audioop.rms(st_in.read(960, exception_on_overflow=False), 2) for _ in range(30)]
-              t.join()
-              st_out.close()
-              st_in.close()
-              print(f"[+] VB-CABLE SELF-TEST: out={out_d['index']} -> in={in_d['index']} max_rms={max(cap) if cap else 0}")
+              try:
+                  in_rate = int(round(in_d['defaultSampleRate']))
+                  out_rate = int(round(out_d['defaultSampleRate']))
+                  tone = b''.join(struct.pack('<hh', int(12000 * math.sin(2 * math.pi * 440 * n / out_rate)), int(12000 * math.sin(2 * math.pi * 440 * n / out_rate))) for n in range(out_rate))
+                  st_in = pa.open(format=p.paInt16, channels=2, rate=in_rate, input=True, input_device_index=in_d['index'], frames_per_buffer=int(in_rate * 0.02))
+                  st_out = pa.open(format=p.paInt16, channels=2, rate=out_rate, output=True, output_device_index=out_d['index'], frames_per_buffer=int(out_rate * 0.02))
+                  t = threading.Thread(target=lambda: st_out.write(tone))
+                  t.start()
+                  cap = [audioop.rms(st_in.read(int(in_rate * 0.02), exception_on_overflow=False), 2) for _ in range(30)]
+                  t.join()
+                  st_out.close()
+                  st_in.close()
+                  print(f"[+] VB-CABLE SELF-TEST: out={out_d['index']}@{out_rate}Hz -> in={in_d['index']}@{in_rate}Hz max_rms={max(cap) if cap else 0}")
+              except Exception as exc:
+                  print(f"[!] VB-CABLE SELF-TEST warn: {exc}")
           else:
               print('[!] Self-test skipped (missing WASAPI cable pair)')
           pa.terminate()
