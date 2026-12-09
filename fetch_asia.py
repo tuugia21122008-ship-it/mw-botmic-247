@@ -20,12 +20,9 @@ data-ciphers AES-128-CBC:AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305
 data-ciphers-fallback AES-128-CBC
 tls-cipher "DEFAULT:@SECLEVEL=0"
 disable-dco
-sndbuf 393216
-rcvbuf 393216
-fast-io
-route-delay 1
+route-delay 2
 connect-retry-max 1
-connect-timeout 5
+connect-timeout 7
 """
 
 URLS = [

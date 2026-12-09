@@ -220,7 +220,7 @@ jobs:
               }
             }
             if ($ready) {
-              Start-Sleep -Milliseconds 1500
+              Start-Sleep -Seconds 3
               python "$PWD\raknet_probe.py"
               if ($LASTEXITCODE -eq 0) {
                 Write-Host "[+] Asia Split-Tunnel READY via $($cfgFile.Name) -> RakNet 0x06 VERIFIED!"

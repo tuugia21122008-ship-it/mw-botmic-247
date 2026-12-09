@@ -7,7 +7,7 @@ MAGIC = bytes([0x00, 0xFF, 0xFF, 0x00, 0xFE, 0xFE, 0xFE, 0xFE, 0xFD, 0xFD, 0xFD,
 def probe_once(ep: tuple[str, int], pad: int) -> bool:
     pkt = bytes([0x05]) + MAGIC + bytes([6]) + bytes(pad)
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.settimeout(1.8)
+    s.settimeout(2.5)
     try:
         s.connect(ep)
         local_addr = s.getsockname()
