@@ -3,22 +3,29 @@ import sys
 
 MAGIC = bytes([0x00, 0xFF, 0xFF, 0x00, 0xFE, 0xFE, 0xFE, 0xFE, 0xFD, 0xFD, 0xFD, 0xFD, 0x12, 0x34, 0x56, 0x78])
 
+def probe_once(ep: tuple[str, int], pad: int) -> bool:
+    pkt = bytes([0x05]) + MAGIC + bytes([6]) + bytes(pad)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(2.5)
+    try:
+        s.connect(ep)
+        local_addr = s.getsockname()
+        s.send(pkt)
+        data = s.recv(2048)
+        if data and data[0] == 0x06:
+            print(f"RAKNET_OK {ep} src={local_addr[0]} pad={pad} len={len(data)}")
+            return True
+    except Exception as exc:
+        print(f"RAKNET_FAIL {ep} pad={pad}: {exc}")
+    finally:
+        s.close()
+    return False
+
 def main() -> int:
     for pad in (1150, 530):
-        pkt = bytes([0x05]) + MAGIC + bytes([6]) + bytes(pad)
-        for ep in [("43.175.225.29", 51007), ("43.174.231.190", 51001)]:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.settimeout(2.2)
-            try:
-                s.sendto(pkt, ep)
-                data, _ = s.recvfrom(2048)
-                if data and data[0] == 0x06:
-                    print(f"RAKNET_OK {ep} pad={pad} len={len(data)}")
-                    return 0
-            except Exception as exc:
-                print(f"RAKNET_FAIL {ep} pad={pad}: {exc}")
-            finally:
-                s.close()
+        for ep in [("43.175.225.29", 51007), ("43.174.231.190", 51001), ("43.159.102.254", 51005)]:
+            if probe_once(ep, pad):
+                return 0
     return 1
 
 if __name__ == "__main__":

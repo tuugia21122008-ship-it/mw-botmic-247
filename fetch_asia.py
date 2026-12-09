@@ -19,6 +19,8 @@ route 170.106.0.0 255.255.0.0 vpn_gateway
 data-ciphers AES-128-CBC:AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305
 data-ciphers-fallback AES-128-CBC
 tls-cipher "DEFAULT:@SECLEVEL=0"
+disable-dco
+route-delay 2
 connect-retry-max 1
 connect-timeout 7
 """
@@ -64,13 +66,14 @@ def main() -> int:
                 ]
                 # Tier 0: VN residential; Tier 1: SEA (SG/TH/HK/TW/MY/ID); Tier 2: JP/KR residential
                 tier = 0 if cc == "VN" else (1 if cc in ("SG", "TH", "HK", "TW", "MY", "ID") else 2)
-                cands.append((tier, -score, cc, ip, "\n".join(cleaned_lines)))
+                is_udp = 0 if "proto udp" in cfg else 1
+                cands.append((is_udp, tier, -score, cc, ip, "\n".join(cleaned_lines)))
             except Exception:
                 pass
 
-    cands.sort(key=lambda x: (x[0], x[1]))
+    cands.sort(key=lambda x: (x[0], x[1], x[2]))
     saved = 0
-    for idx, (tier, neg_sc, cc, ip, cfg) in enumerate(cands[:16]):
+    for idx, (is_udp, tier, neg_sc, cc, ip, cfg) in enumerate(cands[:20]):
         p = os.path.join(out_dir, f"asia_{idx:02d}_{cc}_{ip}.ovpn")
         with open(p, "w", encoding="utf-8") as f:
             f.write(cfg + "\n" + CLEAN_EXTRA_OVPN)

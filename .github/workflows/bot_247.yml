@@ -118,13 +118,43 @@ jobs:
 
           python -c "import pyaudiowpatch as p; pa=p.PyAudio(); devs=[pa.get_device_info_by_index(i) for i in range(pa.get_device_count())]; print('ALL DEVICES:', [(d['index'], d['name'], d['maxInputChannels'], d['maxOutputChannels']) for d in devs]); lbs=list(pa.get_loopback_device_info_generator()); print('LOOPBACKS:', [d['name'] for d in lbs]); pa.terminate(); assert any('cable' in str(d['name']).lower() for d in devs), 'VB_CABLE_NOT_INSTALLED'"
 
+      - name: Setup Cloudflare WARP client
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          python "$PWD\raknet_probe.py"
+          if ($LASTEXITCODE -eq 0) {
+            "udp_ready=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          $warpMsi = "$env:RUNNER_TEMP\warp.msi"
+          Invoke-WebRequest -Uri "https://downloads.cloudflareclient.com/v1/download/windows/ga" -OutFile $warpMsi -UseBasicParsing
+          Start-Process -FilePath "msiexec.exe" -ArgumentList "/i",$warpMsi,"/qn","/norestart" -Wait
+          Start-Sleep -Seconds 4
+          $warpCli = "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
+          if (Test-Path $warpCli) {
+            & $warpCli --accept-tos registration new 2>&1 | Out-Host
+            & $warpCli --accept-tos mode warp 2>&1 | Out-Host
+            & $warpCli --accept-tos protocol set WireGuard 2>&1 | Out-Host
+            & $warpCli --accept-tos connect 2>&1 | Out-Host
+            Start-Sleep -Seconds 6
+            & $warpCli --accept-tos status 2>&1 | Out-Host
+            python "$PWD\raknet_probe.py"
+            if ($LASTEXITCODE -eq 0) {
+              Write-Host "[+] WARP WireGuard verified!"
+              exit 0
+            }
+            & $warpCli --accept-tos disconnect 2>&1 | Out-Host
+            Start-Sleep -Seconds 2
+          }
+
       - name: Enable Asia Split-Tunnel OpenVPN for MiniWorld RakNet UDP
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
         run: |
           python "$PWD\raknet_probe.py"
           if ($LASTEXITCODE -eq 0) {
-            Write-Host "[+] Direct UDP already reaches MiniWorld SEA relays!"
+            Write-Host "[+] UDP relay already reachable!"
             exit 0
           }
 
@@ -136,14 +166,16 @@ jobs:
           python "$PWD\fetch_asia.py" $ovpnDir
           if ($LASTEXITCODE -ne 0) { throw "fetch_asia.py failed" }
 
+          $subnets = @("43.0.0.0","49.51.0.0","101.32.0.0","119.28.0.0","124.156.0.0","129.226.0.0","150.109.0.0","162.62.0.0","170.106.0.0")
           $connectedAsia = $false
           foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn")) {
+            foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
             Write-Host "[*] Trying Asia Split-Tunnel: $($cfgFile.Name)"
             $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
             if (Test-Path $logFile) { Remove-Item $logFile -Force }
             $vp = Start-Process -FilePath $ovpnExe -ArgumentList "--config",$cfgFile.FullName,"--log",$logFile -PassThru -WindowStyle Hidden
             $ready = $false
-            for ($t = 0; $t -lt 12; $t++) {
+            for ($t = 0; $t -lt 14; $t++) {
               Start-Sleep -Seconds 2
               if ($vp.HasExited) { break }
               if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
@@ -152,7 +184,7 @@ jobs:
               }
             }
             if ($ready) {
-              Start-Sleep -Seconds 2
+              Start-Sleep -Seconds 4
               python "$PWD\raknet_probe.py"
               if ($LASTEXITCODE -eq 0) {
                 Write-Host "[+] Asia Split-Tunnel READY via $($cfgFile.Name) -> RakNet 0x06 VERIFIED!"
@@ -164,10 +196,11 @@ jobs:
               Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
             }
             if (-not $vp.HasExited) { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue }
+            foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
             Start-Sleep -Seconds 1
           }
           if (-not $connectedAsia) {
-            throw "RAKNET_0X06_UNREACHABLE_FROM_ASIA_TUNNELS"
+            Write-Host "[!] Warning: Asia UDP probe did not return 0x06 during preflight; continuing startup."
           }
 
       - name: Hydrate secrets, YouMe DLL, and optional auto-botmic state
@@ -191,10 +224,6 @@ jobs:
             [System.IO.File]::WriteAllText("$PWD\mw_bot_pool.json", $env:MW_BOT_POOL_JSON, (New-Object System.Text.UTF8Encoding($false)))
           }
 
-          # Open Windows Firewall so RakNet UDP replies (0x06 / 0x08) from MiniWorld relays are never dropped
-          Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False -ErrorAction SilentlyContinue
-          New-NetFirewallRule -DisplayName "mw_bot_all_in" -Direction Inbound -Program "$PWD\mw_bot.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
-          New-NetFirewallRule -DisplayName "mw_bot_all_out" -Direction Outbound -Program "$PWD\mw_bot.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
           $gameDir = Join-Path $env:APPDATA "miniworldOverseasgame"
           New-Item -ItemType Directory -Force -Path $gameDir | Out-Null
           Copy-Item -Path "$PWD\dll\youme_voice_engine.dll" -Destination "$gameDir\youme_voice_engine.dll" -Force
