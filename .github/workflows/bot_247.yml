@@ -300,6 +300,7 @@ jobs:
           while ((Get-Date) -lt $deadline) {
             if (Test-Path "$PWD\voice_bridge.log") {
               $lines = @(Get-Content "$PWD\voice_bridge.log")
+              if ($lines.Count -lt $printedVb) { $printedVb = 0 }
               if ($lines.Count -gt $printedVb) {
                 $lines[$printedVb..($lines.Count - 1)] | ForEach-Object { Write-Host "[VB] $_" }
                 $printedVb = $lines.Count

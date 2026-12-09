@@ -79,104 +79,91 @@ class WasapiLoopbackSource(discord.AudioSource):
         self._non_silent_frames = 0
         self._recent_max_rms = 0
 
-        loopback = None
-        wasapi_idx = None
+        candidates = []
+        seen_idx = set()
+
+        def add_cand(dev_info):
+            if not dev_info:
+                return
+            idx = int(dev_info.get("index", -1))
+            if idx >= 0 and idx not in seen_idx:
+                seen_idx.add(idx)
+                candidates.append(dev_info)
+
+        # 1) Prefer VB-Cable WASAPI Loopback ('CABLE Input ... [Loopback]') — verified working on Windows Server
         try:
-            for hi in range(self._pa.get_host_api_count()):
-                hinfo = self._pa.get_host_api_info_by_index(hi)
-                if "wasapi" in str(hinfo.get("name", "")).lower():
-                    wasapi_idx = int(hinfo.get("index", hi))
-                    break
+            for cand in self._pa.get_loopback_device_info_generator():
+                if "cable" in str(cand.get("name", "")).lower():
+                    add_cand(cand)
         except Exception:
             pass
 
-        # 1) On headless cloud / VB-Cable rigs, prefer dedicated VB-Cable Recording pin ('CABLE Output')
-        # on WASAPI because VB-Cable's kernel driver mirrors ALL audio (WASAPI + DirectSound + WaveOut)
-        # played into CABLE Input directly to CABLE Output, avoiding silent WASAPI loopback on Windows Server.
+        # 2) Fallback: default WASAPI loopback (local PC speakers/headset)
+        try:
+            add_cand(self._pa.get_default_wasapi_loopback())
+        except Exception as exc1:
+            log(f"[audio] get_default_wasapi_loopback failed ({exc1}), scanning fallbacks...")
+
+        # 3) Fallback: any other WASAPI loopback
+        try:
+            for cand in self._pa.get_loopback_device_info_generator():
+                add_cand(cand)
+        except Exception:
+            pass
+
+        # 4) Fallback: VB-Cable Recording pin ('CABLE Output') or Stereo Mix
         try:
             for i in range(self._pa.get_device_count()):
                 info = self._pa.get_device_info_by_index(i)
-                nm = str(info.get("name", "")).lower()
-                if (
-                    int(info.get("maxInputChannels", 0)) > 0
-                    and "cable output" in nm
-                    and not bool(info.get("isLoopbackDevice", False))
-                    and (wasapi_idx is None or int(info.get("hostApi", -1)) == wasapi_idx)
-                ):
-                    loopback = info
-                    break
+                if int(info.get("maxInputChannels", 0)) > 0:
+                    nm = str(info.get("name", "")).lower()
+                    if "cable output" in nm or "cable" in nm or "stereo mix" in nm:
+                        add_cand(info)
         except Exception:
             pass
 
-        # 2) Fallback to VB-Cable WASAPI Loopback ('CABLE Input ... [Loopback]') if present
-        if loopback is None:
-            try:
-                for cand in self._pa.get_loopback_device_info_generator():
-                    if "cable" in str(cand.get("name", "")).lower():
-                        loopback = cand
-                        break
-            except Exception:
-                pass
+        if not candidates:
+            self._pa.terminate()
+            raise RuntimeError("No audio loopback or VB-Cable device found")
 
-        # 3) Otherwise use system default WASAPI loopback (local PC speakers/headset)
-        if loopback is None:
-            try:
-                loopback = self._pa.get_default_wasapi_loopback()
-            except Exception as exc1:
-                log(f"[audio] get_default_wasapi_loopback failed ({exc1}), scanning fallbacks...")
-                try:
-                    for cand in self._pa.get_loopback_device_info_generator():
-                        loopback = cand
-                        break
-                except Exception:
-                    pass
-                if loopback is None:
-                    for i in range(self._pa.get_device_count()):
-                        info = self._pa.get_device_info_by_index(i)
-                        if int(info.get("maxInputChannels", 0)) > 0:
-                            nm = str(info.get("name", "")).lower()
-                            if "cable output" in nm or "cable" in nm or "stereo mix" in nm:
-                                loopback = info
-                                break
-                if loopback is None:
-                    self._pa.terminate()
-                    raise RuntimeError(f"No audio loopback or VB-Cable device found ({exc1})") from exc1
-
-        self._src_rate = int(round(loopback.get("defaultSampleRate", 48000)))
-        self._src_channels = max(1, min(2, int(loopback.get("maxInputChannels", 2))))
-        dev_idx = int(loopback["index"])
-        dev_name = str(loopback.get("name", "default"))
-        frames_per_buf = max(256, int(self._src_rate * 0.02))
-
-        log(f"[audio] Selected device: idx={dev_idx} name='{dev_name}' rate={self._src_rate} ch={self._src_channels}")
         opened = False
         last_open_err = None
-        for try_rate in ([self._src_rate, 48000, 44100] if self._src_rate not in (48000, 44100) else [self._src_rate, 48000 if self._src_rate != 48000 else 44100]):
-            for try_ch in ([self._src_channels, 2, 1] if self._src_channels not in (1, 2) else [self._src_channels, 1 if self._src_channels == 2 else 2]):
-                try:
-                    fpb = max(256, int(try_rate * 0.02))
-                    self._stream = self._pa.open(
-                        format=pyaudio.paInt16,
-                        channels=try_ch,
-                        rate=try_rate,
-                        input=True,
-                        input_device_index=dev_idx,
-                        frames_per_buffer=fpb,
-                        stream_callback=self._on_audio,
-                    )
-                    self._src_rate = try_rate
-                    self._src_channels = try_ch
-                    self._stream.start_stream()
-                    opened = True
-                    log(f"[audio] Stream started OK: idx={dev_idx} rate={try_rate} ch={try_ch}")
+        for loopback in candidates:
+            src_rate = int(round(loopback.get("defaultSampleRate", 48000)))
+            src_ch = max(1, min(2, int(loopback.get("maxInputChannels", 2))))
+            dev_idx = int(loopback["index"])
+            dev_name = str(loopback.get("name", "default"))
+            log(f"[audio] Trying device: idx={dev_idx} name='{dev_name}' rate={src_rate} ch={src_ch}")
+            rates = [src_rate] + [r for r in (48000, 44100) if r != src_rate]
+            chs = [src_ch] + [c for c in (2, 1) if c != src_ch]
+            for try_rate in rates:
+                for try_ch in chs:
+                    try:
+                        fpb = max(256, int(try_rate * 0.02))
+                        self._stream = self._pa.open(
+                            format=pyaudio.paInt16,
+                            channels=try_ch,
+                            rate=try_rate,
+                            input=True,
+                            input_device_index=dev_idx,
+                            frames_per_buffer=fpb,
+                            stream_callback=self._on_audio,
+                        )
+                        self._src_rate = try_rate
+                        self._src_channels = try_ch
+                        self._stream.start_stream()
+                        opened = True
+                        log(f"[audio] Stream started OK: idx={dev_idx} name='{dev_name}' rate={try_rate} ch={try_ch}")
+                        break
+                    except Exception as oerr:
+                        last_open_err = oerr
+                if opened:
                     break
-                except Exception as oerr:
-                    last_open_err = oerr
             if opened:
                 break
         if not opened:
             self._pa.terminate()
-            raise RuntimeError(f"Failed to open audio stream on idx={dev_idx} '{dev_name}': {last_open_err}")
+            raise RuntimeError(f"Failed to open any audio device (tried {len(candidates)}): {last_open_err}")
 
     def _on_audio(self, in_data, frame_count, time_info, status):
         if self._closed or not in_data:
