@@ -73,11 +73,15 @@ def main() -> int:
                 pass
 
     cands.sort(key=lambda x: (x[0], x[1], x[2]))
+    auth_path = os.path.join(out_dir, "vpngate_auth.txt")
+    with open(auth_path, "w", encoding="ascii") as af:
+        af.write("vpn\nvpn\n")
+    auth_line = f'auth-user-pass "{auth_path.replace(chr(92), "/")}"\n'
     saved = 0
     for idx, (tier, is_udp, neg_sc, cc, ip, cfg) in enumerate(cands[:16]):
         p = os.path.join(out_dir, f"asia_{idx:02d}_{cc}_{ip}.ovpn")
         with open(p, "w", encoding="utf-8") as f:
-            f.write(cfg + "\n" + CLEAN_EXTRA_OVPN)
+            f.write(cfg + "\n" + auth_line + CLEAN_EXTRA_OVPN)
         saved += 1
     print(f"SAVED_OVPN={saved}")
     return 0 if saved > 0 else 1
