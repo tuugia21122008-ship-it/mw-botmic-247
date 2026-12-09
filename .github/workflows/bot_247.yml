@@ -211,7 +211,7 @@ jobs:
             if (Test-Path $logFile) { Remove-Item $logFile -Force }
             $vp = Start-Process -FilePath $ovpnExe -ArgumentList "--config",$cfgFile.FullName,"--log",$logFile -PassThru -WindowStyle Hidden
             $ready = $false
-            for ($t = 0; $t -lt 20; $t++) {
+            for ($t = 0; $t -lt 12; $t++) {
               Start-Sleep -Seconds 1
               if ($vp.HasExited) { break }
               if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
@@ -220,7 +220,7 @@ jobs:
               }
             }
             if ($ready) {
-              Start-Sleep -Seconds 3
+              Start-Sleep -Milliseconds 1500
               python "$PWD\raknet_probe.py"
               if ($LASTEXITCODE -eq 0) {
                 Write-Host "[+] Asia Split-Tunnel READY via $($cfgFile.Name) -> RakNet 0x06 VERIFIED!"
@@ -233,7 +233,7 @@ jobs:
             }
             if (-not $vp.HasExited) { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue }
             foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
-            Start-Sleep -Seconds 1
+            Start-Sleep -Milliseconds 500
           }
           if (-not $connectedAsia) {
             Write-Host "[!] Warning: Asia UDP probe did not return 0x06 during preflight; continuing startup."
