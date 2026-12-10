@@ -1,5 +1,8 @@
 import base64
+import concurrent.futures
 import os
+import re
+import socket
 import sys
 import urllib.request
 
@@ -30,6 +33,17 @@ URLS = [
     "https://www.vpngate.net/api/iphone/",
 ]
 
+def _tcp_reachable(ip: str, port: int) -> bool:
+    try:
+        with socket.create_connection((ip, port), timeout=1.5):
+            return True
+    except Exception:
+        return False
+
+def _extract_remote_port(cfg: str) -> int:
+    m = re.search(r"^\s*remote\s+\S+\s+(\d+)", cfg, re.MULTILINE)
+    return int(m.group(1)) if m else 0
+
 def main() -> int:
     out_dir = sys.argv[1]
     os.makedirs(out_dir, exist_ok=True)
@@ -43,7 +57,13 @@ def main() -> int:
         except Exception as exc:
             print(f"[!] fetch {url} failed: {exc}")
 
-    cands = []
+    buckets = {
+        "vn": [],
+        "sea_udp": [],
+        "sea_tcp": [],
+        "jpkr_udp": [],
+        "jpkr_tcp": [],
+    }
     for line in raw.splitlines():
         if not line or line.startswith("*") or line.startswith("#") or "," not in line:
             continue
@@ -64,26 +84,72 @@ def main() -> int:
                     ln for ln in cfg.splitlines()
                     if not ln.strip().startswith(("redirect-gateway", "cipher ", "data-ciphers"))
                 ]
-                # Tier 0: VN residential (reliably passes MiniWorld UDP 51000+ on first try);
-                # Tier 1: SEA (SG/TH/HK/TW/MY/ID); Tier 2: JP/KR residential
-                tier = 0 if cc == "VN" else (1 if cc in ("SG", "TH", "HK", "TW", "MY", "ID") else 2)
-                is_udp = 0 if "proto udp" in cfg else 1
-                cands.append((tier, is_udp, -score, cc, ip, "\n".join(cleaned_lines)))
+                cleaned_cfg = "\n".join(cleaned_lines)
+                is_udp = "proto udp" in cfg
+                port = _extract_remote_port(cfg)
+                item = (-score, 0 if is_udp else 1, cc, ip, port, cleaned_cfg)
+                if cc == "VN":
+                    buckets["vn"].append(item)
+                elif cc in ("SG", "TH", "HK", "TW", "MY", "ID"):
+                    buckets["sea_udp" if is_udp else "sea_tcp"].append(item)
+                else:
+                    buckets["jpkr_udp" if is_udp else "jpkr_tcp"].append(item)
             except Exception:
                 pass
 
-    cands.sort(key=lambda x: (x[0], x[1], x[2]))
+    for b in buckets.values():
+        b.sort()
+
+    # Pre-check TCP candidates in parallel (~1.5s) so dead/firewalled TCP nodes are dropped before OpenVPN tries them.
+    tcp_all = buckets["sea_tcp"][:10] + buckets["jpkr_tcp"][:14]
+    live_tcp_ips = set()
+    if tcp_all:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+            fmap = {ex.submit(_tcp_reachable, it[3], it[4]): it[3] for it in tcp_all if it[4] > 0}
+            for f, ip in fmap.items():
+                try:
+                    if f.result():
+                        live_tcp_ips.add(ip)
+                except Exception:
+                    pass
+
+    live_sea_tcp = [it for it in buckets["sea_tcp"] if it[3] in live_tcp_ips]
+    live_jpkr_tcp = [it for it in buckets["jpkr_tcp"] if it[3] in live_tcp_ips]
+
+    # Balanced selection: VN first -> 3 SEA UDP -> 4 live SEA TCP -> 3 JP/KR UDP -> 6 live JP/KR TCP.
+    selected = []
+    seen_ip = set()
+    def take(lst, limit):
+        n = 0
+        for it in lst:
+            if it[3] in seen_ip:
+                continue
+            seen_ip.add(it[3])
+            selected.append(it)
+            n += 1
+            if n >= limit:
+                break
+
+    take(buckets["vn"], 4)
+    take(buckets["sea_udp"], 3)
+    take(live_sea_tcp, 4)
+    take(buckets["jpkr_udp"], 3)
+    take(live_jpkr_tcp, 6)
+    if len(selected) < 16:
+        take(buckets["sea_udp"] + buckets["jpkr_udp"] + buckets["sea_tcp"] + buckets["jpkr_tcp"], 16 - len(selected))
+
     auth_path = os.path.join(out_dir, "vpngate_auth.txt")
     with open(auth_path, "w", encoding="ascii") as af:
         af.write("vpn\nvpn\n")
     auth_line = f'auth-user-pass "{auth_path.replace(chr(92), "/")}"\n'
     saved = 0
-    for idx, (tier, is_udp, neg_sc, cc, ip, cfg) in enumerate(cands[:16]):
-        p = os.path.join(out_dir, f"asia_{idx:02d}_{cc}_{ip}.ovpn")
+    for idx, (_ns, proto_i, cc, ip, _port, cfg) in enumerate(selected[:16]):
+        proto_tag = "udp" if proto_i == 0 else "tcp"
+        p = os.path.join(out_dir, f"asia_{idx:02d}_{cc}_{proto_tag}_{ip}.ovpn")
         with open(p, "w", encoding="utf-8") as f:
             f.write(cfg + "\n" + auth_line + CLEAN_EXTRA_OVPN)
         saved += 1
-    print(f"SAVED_OVPN={saved}")
+    print(f"SAVED_OVPN={saved} (live_tcp={len(live_tcp_ips)})")
     return 0 if saved > 0 else 1
 
 if __name__ == "__main__":
