@@ -59,11 +59,20 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Cache Python wheels & VB-Cable archives
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\pip\Cache
+            ${{ runner.temp }}\vbcable_cache
+          key: mw-win-deps-v1-py313
+
       - name: Install Python Discord Voice & WASAPI dependencies
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
         run: |
-          python -m pip install --no-cache-dir -q "discord.py[voice]==2.7.1" "PyNaCl==1.5.0" "davey==0.1.7" "PyAudioWPatch==0.2.12.9" "yt-dlp"
+          python -m pip install -q "discord.py[voice]==2.7.1" "PyNaCl==1.5.0" "davey==0.1.7" "PyAudioWPatch==0.2.12.9" "yt-dlp"
           # Ensure mw_bot.exe finds Python 3.13 at its expected path or via PATH
           $pyPath = (Get-Command python).Source
           $pyDir = Split-Path -Parent $pyPath
@@ -79,9 +88,13 @@ jobs:
           Start-Service -Name AudioEndpointBuilder
           Start-Service -Name Audiosrv
 
-          $vbZip = "$RUNNER_TEMP\vbcable.zip"
+          $cacheDir = "$RUNNER_TEMP\vbcable_cache"
+          New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+          $vbZip = "$cacheDir\vbcable.zip"
           $vbDir = "$RUNNER_TEMP\vbcable"
-          Invoke-WebRequest -Uri "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip" -OutFile $vbZip -UseBasicParsing
+          if (-not (Test-Path $vbZip)) {
+            Invoke-WebRequest -Uri "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip" -OutFile $vbZip -UseBasicParsing
+          }
           Expand-Archive -Path $vbZip -DestinationPath $vbDir -Force
 
           # Trust all VB-Audio Authenticode certificates (.cat / .sys / .exe) so silent driver install succeeds on Windows Server
@@ -103,10 +116,12 @@ jobs:
           Start-Sleep -Seconds 3
 
           # Install VB-Audio Hi-Fi Cable (Cable 2) so Discord->MiniWorld 2-way mic uses an isolated virtual cable (0 echo)
-          $hfZip = "$RUNNER_TEMP\hificable.zip"
+          $hfZip = "$cacheDir\hificable.zip"
           $hfDir = "$RUNNER_TEMP\hificable"
           try {
-            Invoke-WebRequest -Uri "https://download.vb-audio.com/Download_CABLE/HiFiCableAsioBridgeSetup_v1007.zip" -OutFile $hfZip -UseBasicParsing
+            if (-not (Test-Path $hfZip)) {
+              Invoke-WebRequest -Uri "https://download.vb-audio.com/Download_CABLE/HiFiCableAsioBridgeSetup_v1007.zip" -OutFile $hfZip -UseBasicParsing
+            }
             Expand-Archive -Path $hfZip -DestinationPath $hfDir -Force
             Get-ChildItem -Path $hfDir -Include "*.cat","*.sys","*.exe" -Recurse | ForEach-Object {
               $sig = Get-AuthenticodeSignature $_.FullName
