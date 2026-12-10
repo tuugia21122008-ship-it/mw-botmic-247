@@ -519,7 +519,9 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
             source = WasapiLoopbackSource()
 
             async def connect_and_play() -> discord.VoiceClient:
-                nonlocal receiver
+                nonlocal source, receiver
+                if source is None or source._closed:
+                    source = WasapiLoopbackSource()
                 new_vc = await ch.connect(timeout=20.0, reconnect=True, self_deaf=False, self_mute=False)
                 dave_ver = getattr(getattr(new_vc, "_connection", None), "dave_protocol_version", None)
                 log(f"[+] Connected to voice channel '{ch.name}' ({ch.id}) dave_ver={dave_ver}")
@@ -538,6 +540,8 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
             disconnected_streak = 0
             dave_stuck_streak = 0
             reconnect_fail_streak = 0
+            last_frames_emitted = -1
+            frames_stalled_streak = 0
             tick = 0
             while not stop_event.is_set():
                 await asyncio.sleep(1.0)
@@ -559,19 +563,50 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                         reconnect_fail_streak = 0
                         if receiver is not None:
                             receiver.reattach(vc)
-                    if not vc.is_playing() and source is not None and not source._closed:
+                    if not vc.is_playing():
                         try:
+                            if source is None or source._closed:
+                                log("[audio] Loopback source closed -> reopening fresh WASAPI loopback stream")
+                                source = WasapiLoopbackSource()
                             vc.play(source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
-                            log("[+] Resumed WASAPI loopback player after reconnect")
+                            frames_stalled_streak = 0
+                            last_frames_emitted = source._frames_emitted
+                            log("[+] Resumed WASAPI loopback player")
                         except Exception as play_err:
                             log(f"[!] Resume player failed: {play_err}")
-                    if isinstance(dave_ver, int) and dave_ver >= 1 and (can_enc is False or dave_ready is False):
+                    elif source is not None:
+                        if source._frames_emitted == last_frames_emitted:
+                            frames_stalled_streak += 1
+                            if frames_stalled_streak >= 10:
+                                log("[!] Audio player stalled 10s (frames frozen) -> restarting loopback source")
+                                try:
+                                    vc.stop()
+                                except Exception:
+                                    pass
+                                try:
+                                    source.cleanup()
+                                except Exception:
+                                    pass
+                                source = WasapiLoopbackSource()
+                                vc.play(source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
+                                frames_stalled_streak = 0
+                                last_frames_emitted = source._frames_emitted
+                        else:
+                            last_frames_emitted = source._frames_emitted
+                            frames_stalled_streak = 0
+                    # Only treat DAVE not-ready as stuck when at least one other listener is in the voice channel.
+                    other_members = [
+                        m for m in getattr(vc.channel, "members", [])
+                        if client.user is not None and m.id != client.user.id
+                    ]
+                    if other_members and isinstance(dave_ver, int) and dave_ver >= 1 and (can_enc is False or dave_ready is False):
                         dave_stuck_streak += 1
                     else:
                         dave_stuck_streak = 0
                 else:
                     disconnected_streak += 1
                     dave_stuck_streak = 0
+                    frames_stalled_streak = 0
 
                 if tick % 5 == 0 and source is not None and vc is not None:
                     talk_info = (
@@ -620,6 +655,12 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     except Exception:
                         pass
                     try:
+                        if source is not None:
+                            source.cleanup()
+                    except Exception:
+                        pass
+                    source = None
+                    try:
                         if vc is not None:
                             await vc.disconnect(force=True)
                     except Exception:
@@ -627,6 +668,8 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     vc = None
                     disconnected_streak = 0
                     dave_stuck_streak = 0
+                    frames_stalled_streak = 0
+                    last_frames_emitted = -1
                     await asyncio.sleep(1.5)
                     try:
                         vc = await connect_and_play()
