@@ -225,7 +225,7 @@ jobs:
           python "$PWD\fetch_asia.py" $ovpnDir
           if ($LASTEXITCODE -ne 0) { throw "fetch_asia.py failed" }
 
-          $subnets = @("43.0.0.0","47.52.0.0","47.89.0.0","49.51.0.0","101.32.0.0","119.28.0.0","124.156.0.0","128.1.45.0","129.226.0.0","150.109.0.0","156.59.130.0","162.62.0.0","170.106.0.0")
+          $subnets = @("43.0.0.0","47.52.0.0","47.74.0.0","47.75.0.0","47.89.0.0","47.90.0.0","47.91.0.0","47.106.0.0","49.51.0.0","101.32.0.0","119.8.0.0","119.28.0.0","124.156.0.0","128.1.45.0","129.226.0.0","150.109.0.0","155.102.59.0","156.59.130.0","162.62.0.0","170.106.0.0")
           $connectedAsia = $false
           foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn")) {
             foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
@@ -296,6 +296,19 @@ jobs:
           New-Item -ItemType Directory -Force -Path $gameDir | Out-Null
           Copy-Item -Path "$PWD\dll\youme_voice_engine.dll" -Destination "$gameDir\youme_voice_engine.dll" -Force
 
+          # Pin YouMe GeoDNS API/DR endpoints to VN/HK Asia nodes (avoid US Azure DNS resolving sgapi.youme.im -> US NY 155.102.59.x)
+          $hostsPath = "$env:SystemRoot\System32\drivers\etc\hosts"
+          $youmeHosts = @(
+            "156.59.130.175 sgapi.youme.im # mw-youme-vn",
+            "156.59.130.175 api.youme.im # mw-youme-vn",
+            "47.52.231.177 sg.dr.youme.im # mw-youme-vn",
+            "47.52.231.177 dr.youme.im # mw-youme-vn",
+            "47.52.231.177 hk.dr.youme.im # mw-youme-vn"
+          )
+          Add-Content -Path $hostsPath -Value ("`r`n" + ($youmeHosts -join "`r`n")) -Encoding ascii
+          ipconfig /flushdns | Out-Null
+          Write-Host "[+] Pinned YouMe GeoDNS hosts to VN/HK Asia nodes"
+
           if (-not [string]::IsNullOrWhiteSpace($env:AUTO_ROOM_UID) -and $env:AUTO_ROOM_UID -match '^\d{4,12}$') {
             $uid = [int64]$env:AUTO_ROOM_UID
             if ($uid -lt 1000000000) { $uid += 1000000000 }
@@ -324,7 +337,7 @@ jobs:
           MW_AUTO_BOTLAG_MODE: ${{ inputs.lag_mode || vars.MW_AUTO_BOTLAG_MODE || 'single' }}
         run: |
           $ovpnExe = Get-ChildItem "C:\Program Files\OpenVPN\bin\openvpn.exe","C:\Program Files (x86)\OpenVPN\bin\openvpn.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-          $subnets = @("43.0.0.0","47.52.0.0","47.89.0.0","49.51.0.0","101.32.0.0","119.28.0.0","124.156.0.0","128.1.45.0","129.226.0.0","150.109.0.0","156.59.130.0","162.62.0.0","170.106.0.0")
+          $subnets = @("43.0.0.0","47.52.0.0","47.74.0.0","47.75.0.0","47.89.0.0","47.90.0.0","47.91.0.0","47.106.0.0","49.51.0.0","101.32.0.0","119.8.0.0","119.28.0.0","124.156.0.0","128.1.45.0","129.226.0.0","150.109.0.0","155.102.59.0","156.59.130.0","162.62.0.0","170.106.0.0")
           $script:badVpnIps = New-Object System.Collections.Generic.List[string]
           $script:activeVpnIp = ""
           if (Test-Path "$env:RUNNER_TEMP\active_vpn_ip.txt") {
