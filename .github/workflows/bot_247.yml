@@ -9,9 +9,13 @@ on:
         required: false
         default: ""
       lag_uid:
-        description: "UID đích tự động treo ?botlag 24/7 (để trống nếu không bật)"
+        description: "UID đích tự động treo ?autobotlag 24/7 (tự giữ qua chu kỳ 5h30p khi bật từ Discord)"
         required: false
         default: ""
+      lag_mode:
+        description: "Chế độ ?autobotlag (single hoặc all)"
+        required: false
+        default: "single"
   schedule:
     # Safety watchdog every 30 minutes in case a self-chained run was skipped.
     - cron: "*/30 * * * *"
@@ -299,7 +303,7 @@ jobs:
         shell: pwsh
         env:
           MW_AUTO_BOTLAG_UID: ${{ inputs.lag_uid || vars.MW_AUTO_BOTLAG_UID || '' }}
-          MW_AUTO_BOTLAG_MODE: ${{ vars.MW_AUTO_BOTLAG_MODE || 'single' }}
+          MW_AUTO_BOTLAG_MODE: ${{ inputs.lag_mode || vars.MW_AUTO_BOTLAG_MODE || 'single' }}
         run: |
           $ovpnExe = Get-ChildItem "C:\Program Files\OpenVPN\bin\openvpn.exe","C:\Program Files (x86)\OpenVPN\bin\openvpn.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
           $subnets = @("43.0.0.0","49.51.0.0","101.32.0.0","119.28.0.0","124.156.0.0","129.226.0.0","150.109.0.0","162.62.0.0","170.106.0.0")
@@ -395,8 +399,24 @@ jobs:
           GH_REPO: ${{ github.repository }}
           FWD_ROOM: ${{ inputs.room_uid || '' }}
           FWD_LAG: ${{ inputs.lag_uid || '' }}
+          FWD_LAG_MODE: ${{ inputs.lag_mode || 'single' }}
         run: |
+          $fwdLag = $env:FWD_LAG
+          $fwdLagMode = $env:FWD_LAG_MODE
+          if (Test-Path "$PWD\mw_botlag_state.json") {
+            try {
+              $st = Get-Content "$PWD\mw_botlag_state.json" -Raw | ConvertFrom-Json
+              if ($st.active -eq $true -and -not [string]::IsNullOrWhiteSpace($st.targets)) {
+                $fwdLag = "$($st.targets)"
+                if (-not [string]::IsNullOrWhiteSpace($st.mode)) { $fwdLagMode = "$($st.mode)" }
+              } elseif ($st.active -eq $false) {
+                $fwdLag = ""
+              }
+            } catch {}
+          }
           $args = @("workflow", "run", "bot_247.yml")
           if (-not [string]::IsNullOrWhiteSpace($env:FWD_ROOM)) { $args += @("-f", "room_uid=$env:FWD_ROOM") }
-          if (-not [string]::IsNullOrWhiteSpace($env:FWD_LAG)) { $args += @("-f", "lag_uid=$env:FWD_LAG") }
+          if (-not [string]::IsNullOrWhiteSpace($fwdLag)) {
+            $args += @("-f", "lag_uid=$fwdLag", "-f", "lag_mode=$fwdLagMode")
+          }
           & gh @args
