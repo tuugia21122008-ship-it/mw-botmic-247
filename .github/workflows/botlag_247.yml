@@ -1,0 +1,254 @@
+name: MiniWorld 24/7 Auto BotLag (Windows)
+run-name: "MW Auto BotLag 24/7 (${{ inputs.target_uid || vars.MW_AUTO_BOTLAG_UID || 'unconfigured' }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_uid:
+        description: "UID đích cần treo ?botlag (hoặc nhiều UID cách nhau dấu phẩy; để trống sẽ lấy vars.MW_AUTO_BOTLAG_UID)"
+        required: false
+        default: ""
+      lag_mode:
+        description: "Chế độ lag (single = chỉ UID đích, all = cả phòng)"
+        required: false
+        default: "single"
+        type: choice
+        options:
+          - single
+          - all
+  schedule:
+    # Safety watchdog every 30 minutes in case a self-chained run was skipped.
+    - cron: "*/30 * * * *"
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: mw-botlag-247
+  cancel-in-progress: false
+
+jobs:
+  run-botlag:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Check active run and target UID
+        id: guard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_UID: ${{ inputs.target_uid || vars.MW_AUTO_BOTLAG_UID || '' }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TARGET_UID)) {
+            "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host "No target_uid input or vars.MW_AUTO_BOTLAG_UID configured; skipping."
+            exit 0
+          }
+          $active = (gh run list --workflow=botlag_247.yml --status=in_progress --json databaseId --jq "[.[] | select(.databaseId != ${{ github.run_id }})] | length" 2>$null)
+          if (-not $active) { $active = "0" }
+          if ([int]$active -gt 0) {
+            "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host "Another Auto BotLag 24/7 run is already active; skipping."
+          } else {
+            "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Checkout repository
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.13
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Python PyNaCl (bundle decrypt)
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          python -m pip install --no-cache-dir -q "PyNaCl==1.5.0"
+
+      - name: Enable Asia Split-Tunnel OpenVPN for MiniWorld RakNet UDP
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          python "$PWD\raknet_probe.py"
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "[+] UDP relay already reachable!"
+            exit 0
+          }
+
+          choco install -y openvpn --no-progress --ignore-checksums 2>&1 | Out-Host
+          $ovpnExe = Get-ChildItem "C:\Program Files\OpenVPN\bin\openvpn.exe","C:\Program Files (x86)\OpenVPN\bin\openvpn.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $ovpnExe) { throw "openvpn.exe not found" }
+
+          $ovpnDir = "$env:RUNNER_TEMP\ovpn_asia"
+          python "$PWD\fetch_asia.py" $ovpnDir
+          if ($LASTEXITCODE -ne 0) { throw "fetch_asia.py failed" }
+
+          $subnets = @("43.0.0.0","49.51.0.0","101.32.0.0","119.28.0.0","124.156.0.0","129.226.0.0","150.109.0.0","162.62.0.0","170.106.0.0")
+          $connectedAsia = $false
+          foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn")) {
+            foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+            Write-Host "[*] Trying Asia Split-Tunnel: $($cfgFile.Name)"
+            $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
+            if (Test-Path $logFile) { Remove-Item $logFile -Force }
+            $vp = Start-Process -FilePath $ovpnExe -ArgumentList "--config",$cfgFile.FullName,"--log",$logFile -PassThru -WindowStyle Hidden
+            $ready = $false
+            for ($t = 0; $t -lt 12; $t++) {
+              Start-Sleep -Seconds 1
+              if ($vp.HasExited) { break }
+              if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
+                $ready = $true
+                break
+              }
+            }
+            if ($ready) {
+              Start-Sleep -Milliseconds 1500
+              python "$PWD\raknet_probe.py"
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host "[+] Asia Split-Tunnel READY via $($cfgFile.Name) -> RakNet 0x06 VERIFIED!"
+                $connectedAsia = $true
+                break
+              }
+            }
+            if (Test-Path $logFile) {
+              Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
+            }
+            if (-not $vp.HasExited) { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue }
+            foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+            Start-Sleep -Milliseconds 500
+          }
+          if (-not $connectedAsia) {
+            Write-Host "[!] Warning: Asia UDP probe did not return 0x06 during preflight; continuing startup."
+          }
+
+      - name: Hydrate bot pool secrets & firewall rules
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          MW_POOL_KEY: ${{ secrets.MW_POOL_KEY }}
+          MW_BOT_POOL_JSON: ${{ secrets.MW_BOT_POOL_JSON }}
+        run: |
+          if ((Test-Path "$PWD\mw_secrets_bundle.enc") -and (-not [string]::IsNullOrWhiteSpace($env:MW_POOL_KEY))) {
+            python -c "import os, json, lzma, nacl.secret; box=nacl.secret.SecretBox(bytes.fromhex(os.environ['MW_POOL_KEY'].strip())); bundle=json.loads(lzma.decompress(box.decrypt(open('mw_secrets_bundle.enc','rb').read())).decode('utf-8')); [open(k,'w',encoding='utf-8').write(v) for k,v in bundle.items() if v]; print('[+] Hydrated encrypted bundle keys:', list(bundle.keys()))"
+          } elseif ((Test-Path "$PWD\mw_bot_pool.enc") -and (-not [string]::IsNullOrWhiteSpace($env:MW_POOL_KEY))) {
+            python -c "import os, lzma, nacl.secret; box=nacl.secret.SecretBox(bytes.fromhex(os.environ['MW_POOL_KEY'].strip())); raw=lzma.decompress(box.decrypt(open('mw_bot_pool.enc','rb').read())); open('mw_bot_pool.json','wb').write(raw); print('[+] Decrypted mw_bot_pool.json:', len(raw), 'bytes')"
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:MW_BOT_POOL_JSON)) {
+            [System.IO.File]::WriteAllText("$PWD\mw_bot_pool.json", $env:MW_BOT_POOL_JSON, (New-Object System.Text.UTF8Encoding($false)))
+          } else {
+            throw "Missing bot pool secrets (MW_POOL_KEY + mw_secrets_bundle.enc or MW_BOT_POOL_JSON)"
+          }
+
+          New-NetFirewallRule -DisplayName "mw_bot_all_in" -Direction Inbound -Program "$PWD\mw_bot.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_bot_all_out" -Direction Outbound -Program "$PWD\mw_bot.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+
+      - name: Run Auto BotLag 24/7 (5h30m cycle)
+        id: lagrun
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          TARGET_UID: ${{ inputs.target_uid || vars.MW_AUTO_BOTLAG_UID || '' }}
+          LAG_MODE: ${{ inputs.lag_mode || vars.MW_AUTO_BOTLAG_MODE || 'single' }}
+        run: |
+          $ovpnExe = Get-ChildItem "C:\Program Files\OpenVPN\bin\openvpn.exe","C:\Program Files (x86)\OpenVPN\bin\openvpn.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          $subnets = @("43.0.0.0","49.51.0.0","101.32.0.0","119.28.0.0","124.156.0.0","129.226.0.0","150.109.0.0","162.62.0.0","170.106.0.0")
+          function Reconnect-AsiaVpn {
+            if (-not $ovpnExe) { return $false }
+            Write-Host "[vpn-watchdog] Reconnecting Asia Split-Tunnel OpenVPN..."
+            Get-Process -Name openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+            $ovpnDir = "$env:RUNNER_TEMP\ovpn_asia"
+            Remove-Item -Path "$ovpnDir\*.ovpn" -Force -ErrorAction SilentlyContinue
+            python "$PWD\fetch_asia.py" $ovpnDir | Out-Null
+            foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn" -ErrorAction SilentlyContinue | Select-Object -First 10)) {
+              foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+              $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
+              if (Test-Path $logFile) { Remove-Item $logFile -Force -ErrorAction SilentlyContinue }
+              $vp = Start-Process -FilePath $ovpnExe -ArgumentList "--config",$cfgFile.FullName,"--log",$logFile -PassThru -WindowStyle Hidden
+              $ready = $false
+              for ($t = 0; $t -lt 12; $t++) {
+                Start-Sleep -Seconds 1
+                if ($vp.HasExited) { break }
+                if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
+                  $ready = $true
+                  break
+                }
+              }
+              if ($ready) {
+                Start-Sleep -Milliseconds 1500
+                python "$PWD\raknet_probe.py"
+                if ($LASTEXITCODE -eq 0) {
+                  Write-Host "[vpn-watchdog] Recovered via $($cfgFile.Name) -> RakNet 0x06 OK!"
+                  return $true
+                }
+              }
+              if (-not $vp.HasExited) { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue }
+              foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+              Start-Sleep -Milliseconds 500
+            }
+            Write-Host "[vpn-watchdog] Failed to recover Asia VPN on this pass; will retry later."
+            return $false
+          }
+
+          $botArgs = @("--auto-botlag", $env:TARGET_UID, "--lag-mode", $env:LAG_MODE)
+          $p = Start-Process -FilePath "$PWD\mw_bot.exe" -ArgumentList $botArgs -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+          $deadline = (Get-Date).AddSeconds(19800)
+          $printedLog = 0
+          $loopTick = 0
+          $vpnFailStreak = 0
+          while ((Get-Date) -lt $deadline) {
+            $loopTick++
+            if (Test-Path "$PWD\bot_run.log") {
+              $lines = @(Get-Content "$PWD\bot_run.log" -ErrorAction SilentlyContinue)
+              if ($lines.Count -lt $printedLog) { $printedLog = 0 }
+              if ($lines.Count -gt $printedLog) {
+                $lines[$printedLog..($lines.Count - 1)] | ForEach-Object { Write-Host $_ }
+                $printedLog = $lines.Count
+              }
+            }
+            if (($loopTick % 3) -eq 0) {
+              $ovpnAlive = @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count -gt 0
+              $probeOk = $false
+              if ($ovpnAlive) {
+                python "$PWD\raknet_probe.py" *> $null
+                $probeOk = ($LASTEXITCODE -eq 0)
+              }
+              if ($probeOk) {
+                $vpnFailStreak = 0
+              } else {
+                $vpnFailStreak++
+                if (-not $ovpnAlive -or $vpnFailStreak -ge 2) {
+                  $vpnFailStreak = 0
+                  Reconnect-AsiaVpn | Out-Null
+                }
+              }
+            }
+            if ($p.HasExited) {
+              Write-Host "[!] mw_bot.exe exited early (code=$($p.ExitCode)), restarting in 5s..."
+              Start-Sleep -Seconds 5
+              $printedLog = 0
+              $p = Start-Process -FilePath "$PWD\mw_bot.exe" -ArgumentList $botArgs -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+            }
+            Start-Sleep -Seconds 15
+          }
+          Write-Host "[*] 5h30m Auto BotLag cycle complete, stopping mw_bot.exe cleanly..."
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+
+      - name: Self-trigger next 5h30m cycle
+        if: steps.lagrun.outcome == 'success' && steps.guard.outputs.skip != 'true' && cancelled() == false
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          FWD_UID: ${{ inputs.target_uid || '' }}
+          FWD_MODE: ${{ inputs.lag_mode || 'single' }}
+        run: |
+          if (-not [string]::IsNullOrWhiteSpace($env:FWD_UID)) {
+            gh workflow run botlag_247.yml -f "target_uid=$env:FWD_UID" -f "lag_mode=$env:FWD_MODE"
+          } else {
+            gh workflow run botlag_247.yml -f "lag_mode=$env:FWD_MODE"
+          }

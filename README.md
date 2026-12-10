@@ -15,3 +15,11 @@ Gói triển khai miễn phí 100% trên **GitHub Actions (`windows-latest`)** c
    - Vào tab **Actions** → chọn **MiniWorld 24/7 Bot & BotMic (Windows)** → bấm **Run workflow**.
 
 > **Lưu ý:** Khi treo trên GitHub Actions thì nhớ **tắt `mw_bot.exe` trên PC** để tránh 2 máy chạy trùng 1 bot token Discord.
+
+## Treo Auto BotLag 24/7 (không đụng Discord Token)
+
+Workflow riêng **`MiniWorld 24/7 Auto BotLag (Windows)`** (`.github/workflows/botlag_247.yml`) chạy `mw_bot.exe --auto-botlag` độc lập, tự tìm phòng P2P của UID đích và tự nối lại mỗi khi đổi phòng / rớt VPN / qua chu kỳ 5h30p:
+
+1. Vào tab **Actions** → chọn **MiniWorld 24/7 Auto BotLag (Windows)** → **Run workflow**.
+2. Nhập `target_uid` (1 hoặc nhiều UID cách nhau dấu phẩy) và chọn `lag_mode` (`single` = chỉ lag UID đó, `all` = lag cả phòng).
+3. *(Tùy chọn chạy tự động hẳn qua cron)* Thêm Repository Variable `MW_AUTO_BOTLAG_UID` trong `Settings -> Secrets and variables -> Actions -> Variables`.
