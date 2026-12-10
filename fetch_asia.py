@@ -19,6 +19,10 @@ route 129.226.0.0 255.255.0.0 vpn_gateway
 route 150.109.0.0 255.255.0.0 vpn_gateway
 route 162.62.0.0 255.255.0.0 vpn_gateway
 route 170.106.0.0 255.255.0.0 vpn_gateway
+route 47.52.0.0 255.255.0.0 vpn_gateway
+route 47.89.0.0 255.255.0.0 vpn_gateway
+route 128.1.45.0 255.255.255.0 vpn_gateway
+route 156.59.130.0 255.255.255.0 vpn_gateway
 data-ciphers AES-128-CBC:AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305
 data-ciphers-fallback AES-128-CBC
 tls-cipher "DEFAULT:@SECLEVEL=0"
@@ -35,7 +39,7 @@ URLS = [
 
 def _tcp_reachable(ip: str, port: int) -> bool:
     try:
-        with socket.create_connection((ip, port), timeout=1.5):
+        with socket.create_connection((ip, port), timeout=2.5):
             return True
     except Exception:
         return False
@@ -64,6 +68,9 @@ def main() -> int:
         "jpkr_udp": [],
         "jpkr_tcp": [],
     }
+    exclude_ips = {
+        x.strip() for x in os.environ.get("OVPN_EXCLUDE_IPS", "").split(",") if x.strip()
+    }
     for line in raw.splitlines():
         if not line or line.startswith("*") or line.startswith("#") or "," not in line:
             continue
@@ -72,7 +79,7 @@ def main() -> int:
             continue
         ip = cols[1].strip()
         # Skip University of Tsukuba academic cluster (219.100.37.x) which firewalls high UDP game ports
-        if ip.startswith("219.100.37."):
+        if ip.startswith("219.100.37.") or ip in exclude_ips:
             continue
         cc = cols[6].strip().upper()
         score = int(cols[2].strip()) if cols[2].strip().isdigit() else 0
@@ -85,7 +92,7 @@ def main() -> int:
                     if not ln.strip().startswith(("redirect-gateway", "cipher ", "data-ciphers"))
                 ]
                 cleaned_cfg = "\n".join(cleaned_lines)
-                is_udp = "proto udp" in cfg
+                is_udp = bool(re.search(r"^\s*proto\s+udp\b", cfg, re.MULTILINE))
                 port = _extract_remote_port(cfg)
                 item = (-score, 0 if is_udp else 1, cc, ip, port, cleaned_cfg)
                 if cc == "VN":
