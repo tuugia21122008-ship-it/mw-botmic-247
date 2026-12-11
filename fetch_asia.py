@@ -117,8 +117,9 @@ def main() -> int:
     for b in buckets.values():
         b.sort()
 
-    # Pre-check TCP candidates in parallel (~1.5s) so dead/firewalled TCP nodes are dropped before OpenVPN tries them.
-    tcp_all = buckets["sea_tcp"][:10] + buckets["jpkr_tcp"][:14]
+    # Pre-check TCP candidates in parallel (~1.5s) so dead/firewalled TCP nodes (including VN TCP) are dropped before OpenVPN tries them.
+    vn_tcp = [it for it in buckets["vn"] if it[1] == 1]
+    tcp_all = vn_tcp[:10] + buckets["sea_tcp"][:10] + buckets["jpkr_tcp"][:14]
     live_tcp_ips = set()
     if tcp_all:
         with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
@@ -130,6 +131,7 @@ def main() -> int:
                 except Exception:
                     pass
 
+    live_vn = [it for it in buckets["vn"] if it[1] == 0 or it[3] in live_tcp_ips]
     live_sea_tcp = [it for it in buckets["sea_tcp"] if it[3] in live_tcp_ips]
     live_jpkr_tcp = [it for it in buckets["jpkr_tcp"] if it[3] in live_tcp_ips]
 
@@ -147,7 +149,7 @@ def main() -> int:
             if n >= limit:
                 break
 
-    take(buckets["vn"], 10)
+    take(live_vn, 10)
     take(buckets["sea_udp"], 3)
     take(live_sea_tcp, 4)
     take(buckets["jpkr_udp"], 3)

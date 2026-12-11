@@ -274,39 +274,51 @@ jobs:
 
           $subnets = @("43.0.0.0","47.52.0.0","47.74.0.0","47.75.0.0","47.89.0.0","47.90.0.0","47.91.0.0","47.106.0.0","47.252.0.0","49.51.0.0","101.32.0.0","119.8.0.0","119.28.0.0","124.156.0.0","124.243.0.0","128.1.45.0","129.226.0.0","150.109.0.0","155.102.59.0","156.59.130.0","162.62.0.0","164.52.1.0","170.106.0.0")
           $connectedAsia = $false
-          foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn")) {
-            foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
-            Write-Host "[*] Trying Asia Split-Tunnel: $($cfgFile.Name)"
-            $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
-            if (Test-Path $logFile) { Remove-Item $logFile -Force }
-            $vp = Start-Process -FilePath $ovpnExe -ArgumentList "--config",$cfgFile.FullName,"--log",$logFile -PassThru -WindowStyle Hidden
-            $ready = $false
-            for ($t = 0; $t -lt 18; $t++) {
-              Start-Sleep -Seconds 1
-              if ($vp.HasExited) { break }
-              if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
-                $ready = $true
-                break
+          foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn" | Sort-Object Name)) {
+            $isSecret = ($cfgFile.Name -eq "00_secret_vn.ovpn")
+            $maxAttempts = if ($isSecret) { 3 } else { 1 }
+            $handshakeTimeout = if ($isSecret) { 30 } else { 18 }
+            for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+              foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+              $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
+              if (Test-Path $logFile) { Remove-Item $logFile -Force }
+              $ovpnArgs = @("--config", $cfgFile.FullName, "--log", $logFile)
+              $extraTag = ""
+              if ($isSecret -and $attempt -ge 2) {
+                $ovpnArgs += "--disable-dco"
+                $extraTag = " (--disable-dco)"
               }
-            }
-            if ($ready) {
-              Start-Sleep -Milliseconds 1500
-              python "$PWD\raknet_probe.py"
-              if ($LASTEXITCODE -eq 0) {
-                Write-Host "[+] Asia Split-Tunnel READY via $($cfgFile.Name) -> RakNet 0x06 VERIFIED!"
-                if ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
-                  Set-Content -Path "$env:RUNNER_TEMP\active_vpn_ip.txt" -Value $Matches[1] -Encoding ascii
+              Write-Host "[*] Trying Asia Split-Tunnel: $($cfgFile.Name) [attempt $attempt/$maxAttempts, timeout=${handshakeTimeout}s]$extraTag"
+              $vp = Start-Process -FilePath $ovpnExe -ArgumentList $ovpnArgs -PassThru -WindowStyle Hidden
+              $ready = $false
+              for ($t = 0; $t -lt $handshakeTimeout; $t++) {
+                Start-Sleep -Seconds 1
+                if ($vp.HasExited) { break }
+                if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
+                  $ready = $true
+                  break
                 }
-                $connectedAsia = $true
-                break
               }
+              if ($ready) {
+                Start-Sleep -Milliseconds 1500
+                python "$PWD\raknet_probe.py"
+                if ($LASTEXITCODE -eq 0) {
+                  Write-Host "[+] Asia Split-Tunnel READY via $($cfgFile.Name) (attempt $attempt/$maxAttempts$extraTag) -> RakNet 0x06 VERIFIED!"
+                  if ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
+                    Set-Content -Path "$env:RUNNER_TEMP\active_vpn_ip.txt" -Value $Matches[1] -Encoding ascii
+                  }
+                  $connectedAsia = $true
+                  break
+                }
+              }
+              if (Test-Path $logFile) {
+                Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
+              }
+              if (-not $vp.HasExited) { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue }
+              foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+              Start-Sleep -Milliseconds 500
             }
-            if (Test-Path $logFile) {
-              Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
-            }
-            if (-not $vp.HasExited) { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue }
-            foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
-            Start-Sleep -Milliseconds 500
+            if ($connectedAsia) { break }
           }
           if (-not $connectedAsia) {
             Write-Host "[!] Warning: Asia UDP probe did not return 0x06 during preflight; continuing startup."
@@ -424,38 +436,64 @@ jobs:
             $env:OVPN_EXCLUDE_IPS = ($script:badVpnIps -join ",")
             python "$PWD\fetch_asia.py" $ovpnDir | Out-Null
             Remove-Item Env:OVPN_EXCLUDE_IPS -ErrorAction SilentlyContinue
-            foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn" -ErrorAction SilentlyContinue | Select-Object -First 10)) {
-              foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
-              $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
-              if (Test-Path $logFile) { Remove-Item $logFile -Force -ErrorAction SilentlyContinue }
-              $vp = Start-Process -FilePath $ovpnExe -ArgumentList "--config",$cfgFile.FullName,"--log",$logFile -PassThru -WindowStyle Hidden
-              $ready = $false
-              for ($t = 0; $t -lt 18; $t++) {
-                Start-Sleep -Seconds 1
-                if ($vp.HasExited) { break }
-                if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
-                  $ready = $true
-                  break
+            foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 10)) {
+              $isSecret = ($cfgFile.Name -eq "00_secret_vn.ovpn")
+              $maxAttempts = if ($isSecret) { 3 } else { 1 }
+              $handshakeTimeout = if ($isSecret) { 30 } else { 18 }
+              for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+                foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+                $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
+                if (Test-Path $logFile) { Remove-Item $logFile -Force -ErrorAction SilentlyContinue }
+                $ovpnArgs = @("--config", $cfgFile.FullName, "--log", $logFile)
+                $extraTag = ""
+                if ($isSecret -and $attempt -ge 2) {
+                  $ovpnArgs += "--disable-dco"
+                  $extraTag = " (--disable-dco)"
                 }
-              }
-              if ($ready) {
-                Start-Sleep -Milliseconds 1500
-                python "$PWD\raknet_probe.py"
-                if ($LASTEXITCODE -eq 0) {
-                  if ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
-                    $script:activeVpnIp = $Matches[1]
-                    Set-Content -Path "$env:RUNNER_TEMP\active_vpn_ip.txt" -Value $script:activeVpnIp -Encoding ascii
+                Write-Host "[vpn-watchdog] Trying $($cfgFile.Name) [attempt $attempt/$maxAttempts, timeout=${handshakeTimeout}s]$extraTag"
+                $vp = Start-Process -FilePath $ovpnExe -ArgumentList $ovpnArgs -PassThru -WindowStyle Hidden
+                $ready = $false
+                for ($t = 0; $t -lt $handshakeTimeout; $t++) {
+                  Start-Sleep -Seconds 1
+                  if ($vp.HasExited) { break }
+                  if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
+                    $ready = $true
+                    break
                   }
-                  Write-Host "[vpn-watchdog] Recovered via $($cfgFile.Name) -> RakNet 0x06 OK!"
-                  return $true
                 }
+                if ($ready) {
+                  Start-Sleep -Milliseconds 1500
+                  python "$PWD\raknet_probe.py"
+                  if ($LASTEXITCODE -eq 0) {
+                    if ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
+                      $script:activeVpnIp = $Matches[1]
+                      Set-Content -Path "$env:RUNNER_TEMP\active_vpn_ip.txt" -Value $script:activeVpnIp -Encoding ascii
+                    }
+                    Write-Host "[vpn-watchdog] Recovered via $($cfgFile.Name) (attempt $attempt/$maxAttempts$extraTag) -> RakNet 0x06 OK!"
+                    return $true
+                  }
+                }
+                if (Test-Path $logFile) {
+                  Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
+                }
+                if (-not $vp.HasExited) { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue }
+                foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+                Start-Sleep -Milliseconds 500
               }
-              if (-not $vp.HasExited) { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue }
-              foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
-              Start-Sleep -Milliseconds 500
             }
             Write-Host "[vpn-watchdog] Failed to recover Asia VPN on this pass; will retry later."
             return $false
+          }
+
+          $preOvpnAlive = @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count -gt 0
+          $preProbeOk = $false
+          if ($preOvpnAlive) {
+            python "$PWD\raknet_probe.py"
+            if ($LASTEXITCODE -eq 0) { $preProbeOk = $true }
+          }
+          if (-not $preProbeOk) {
+            Write-Host "[vpn-watchdog] Pre-launch check failed (ovpnAlive=$preOvpnAlive); reconnecting Asia VPN before starting mw_bot.exe..."
+            Reconnect-AsiaVpn | Out-Null
           }
 
           $p = Start-Process -FilePath "$PWD\mw_bot.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
