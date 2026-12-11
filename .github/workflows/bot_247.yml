@@ -210,6 +210,8 @@ jobs:
       - name: Enable Asia Split-Tunnel OpenVPN for MiniWorld RakNet UDP
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
+        env:
+          VN_OVPN_B64: ${{ secrets.VN_OVPN_B64 }}
         run: |
           python "$PWD\raknet_probe.py"
           if ($LASTEXITCODE -eq 0) {
@@ -222,6 +224,16 @@ jobs:
           if (-not $ovpnExe) { throw "openvpn.exe not found" }
 
           $ovpnDir = "$env:RUNNER_TEMP\ovpn_asia"
+          New-Item -ItemType Directory -Force -Path $ovpnDir | Out-Null
+          if (-not [string]::IsNullOrWhiteSpace($env:VN_OVPN_B64)) {
+            try {
+              $rawOvpn = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:VN_OVPN_B64.Trim()))
+              [System.IO.File]::WriteAllText("$ovpnDir\00_secret_vn.ovpn", $rawOvpn, (New-Object System.Text.UTF8Encoding($false)))
+              Write-Host "[+] Loaded custom VN_OVPN_B64 secret profile"
+            } catch {
+              Write-Host "[!] Failed to decode VN_OVPN_B64: $_"
+            }
+          }
           python "$PWD\fetch_asia.py" $ovpnDir
           if ($LASTEXITCODE -ne 0) { throw "fetch_asia.py failed" }
 
