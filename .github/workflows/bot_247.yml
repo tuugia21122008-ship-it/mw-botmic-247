@@ -358,6 +358,7 @@ jobs:
         env:
           MW_AUTO_BOTLAG_UID: ${{ inputs.lag_uid || vars.MW_AUTO_BOTLAG_UID || '' }}
           MW_AUTO_BOTLAG_MODE: ${{ inputs.lag_mode || vars.MW_AUTO_BOTLAG_MODE || 'single' }}
+          VN_OVPN_B64: ${{ secrets.VN_OVPN_B64 }}
         run: |
           try { tzutil /s "SE Asia Standard Time" | Out-Null; Write-Host "[+] Timezone set to UTC+7 (SE Asia Standard Time)" } catch {}
           $ovpnExe = Get-ChildItem "C:\Program Files\OpenVPN\bin\openvpn.exe","C:\Program Files (x86)\OpenVPN\bin\openvpn.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
@@ -377,7 +378,21 @@ jobs:
             Get-Process -Name openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
             $ovpnDir = "$env:RUNNER_TEMP\ovpn_asia"
-            Remove-Item -Path "$ovpnDir\*.ovpn" -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force -Path $ovpnDir | Out-Null
+            Remove-Item -Path "$ovpnDir\asia_*.ovpn" -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path "$ovpnDir\00_secret_vn.ovpn") -and -not [string]::IsNullOrWhiteSpace($env:VN_OVPN_B64)) {
+              try {
+                $rawOvpn = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:VN_OVPN_B64.Trim()))
+                if ($rawOvpn -match '(?s)<auth-user-pass>\s*(.*?)\s*</auth-user-pass>') {
+                  $authBody = ($Matches[1] -replace "`r`n", "`n").Trim() + "`n"
+                  $authPath = "$ovpnDir\00_secret_vn.auth"
+                  [System.IO.File]::WriteAllText($authPath, $authBody, (New-Object System.Text.UTF8Encoding($false)))
+                  $authPathOvpn = $authPath -replace '\\', '/'
+                  $rawOvpn = [regex]::Replace($rawOvpn, '(?s)<auth-user-pass>.*?</auth-user-pass>', "auth-user-pass `"$authPathOvpn`"")
+                }
+                [System.IO.File]::WriteAllText("$ovpnDir\00_secret_vn.ovpn", $rawOvpn, (New-Object System.Text.UTF8Encoding($false)))
+              } catch {}
+            }
             $env:OVPN_EXCLUDE_IPS = ($script:badVpnIps -join ",")
             python "$PWD\fetch_asia.py" $ovpnDir | Out-Null
             Remove-Item Env:OVPN_EXCLUDE_IPS -ErrorAction SilentlyContinue
@@ -440,7 +455,7 @@ jobs:
                 $vpnFailStreak = 0
               } else {
                 $vpnFailStreak++
-                if ($vpnFailStreak -ge 1) {
+                if ($vpnFailStreak -ge 2) {
                   $vpnFailStreak = 0
                   Reconnect-AsiaVpn | Out-Null
                 }
