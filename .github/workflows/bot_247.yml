@@ -91,6 +91,16 @@ jobs:
           Start-Service -Name AudioEndpointBuilder
           Start-Service -Name Audiosrv
 
+          # Ensure Windows Server Microphone Privacy does not deny WASAPI eCapture (E_ACCESSDENIED 0x80070005)
+          foreach ($micReg in @(
+            "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone",
+            "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone",
+            "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged"
+          )) {
+            New-Item -Path $micReg -Force -ErrorAction SilentlyContinue | Out-Null
+            Set-ItemProperty -Path $micReg -Name "Value" -Value "Allow" -Type String -Force -ErrorAction SilentlyContinue
+          }
+
           $cacheDir = "$RUNNER_TEMP\vbcable_cache"
           New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
           $vbZip = "$cacheDir\vbcable.zip"
@@ -197,8 +207,8 @@ jobs:
           assert any('cable' in str(d['name']).lower() for d in devs), 'VB_CABLE_NOT_INSTALLED'
           wasapi = [pa.get_host_api_info_by_index(i)['index'] for i in range(pa.get_host_api_count()) if 'wasapi' in pa.get_host_api_info_by_index(i)['name'].lower()]
           wid = wasapi[0] if wasapi else -1
-          out_d = next((d for d in devs if d['maxOutputChannels'] > 0 and 'cable input' in d['name'].lower() and d['hostApi'] == wid), None)
-          in_d = next((d for d in devs if d['maxInputChannels'] > 0 and 'cable output' in d['name'].lower() and d['hostApi'] == wid and not d.get('isLoopbackDevice')), None)
+          out_d = next((d for d in devs if d['maxOutputChannels'] > 0 and 'cable input' in d['name'].lower() and 'hi-fi' not in d['name'].lower() and d['hostApi'] == wid), None)
+          in_d = next((d for d in devs if d['maxInputChannels'] > 0 and 'cable output' in d['name'].lower() and 'hi-fi' not in d['name'].lower() and d['hostApi'] == wid and not d.get('isLoopbackDevice')), None)
           if out_d and in_d:
               try:
                   in_rate = int(round(in_d['defaultSampleRate']))
@@ -219,6 +229,10 @@ jobs:
               print('[!] Self-test skipped (missing WASAPI cable pair)')
           pa.terminate()
           '@ | python -
+          if (Test-Path "$PWD\mw_voice.exe") {
+            $hookOut = & "$PWD\mw_voice.exe" --test-hook 2>&1
+            Write-Host "[+] mw_voice --test-hook (exit=$LASTEXITCODE): $hookOut"
+          }
 
       - name: Enable Asia Split-Tunnel OpenVPN for MiniWorld RakNet UDP
         if: steps.guard.outputs.skip != 'true'
