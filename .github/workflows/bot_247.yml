@@ -228,6 +228,13 @@ jobs:
           if (-not [string]::IsNullOrWhiteSpace($env:VN_OVPN_B64)) {
             try {
               $rawOvpn = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:VN_OVPN_B64.Trim()))
+              if ($rawOvpn -match '(?s)<auth-user-pass>\s*(.*?)\s*</auth-user-pass>') {
+                $authBody = ($Matches[1] -replace "`r`n", "`n").Trim() + "`n"
+                $authPath = "$ovpnDir\00_secret_vn.auth"
+                [System.IO.File]::WriteAllText($authPath, $authBody, (New-Object System.Text.UTF8Encoding($false)))
+                $authPathOvpn = $authPath -replace '\\', '/'
+                $rawOvpn = [regex]::Replace($rawOvpn, '(?s)<auth-user-pass>.*?</auth-user-pass>', "auth-user-pass `"$authPathOvpn`"")
+              }
               [System.IO.File]::WriteAllText("$ovpnDir\00_secret_vn.ovpn", $rawOvpn, (New-Object System.Text.UTF8Encoding($false)))
               Write-Host "[+] Loaded custom VN_OVPN_B64 secret profile"
             } catch {
@@ -246,7 +253,7 @@ jobs:
             if (Test-Path $logFile) { Remove-Item $logFile -Force }
             $vp = Start-Process -FilePath $ovpnExe -ArgumentList "--config",$cfgFile.FullName,"--log",$logFile -PassThru -WindowStyle Hidden
             $ready = $false
-            for ($t = 0; $t -lt 12; $t++) {
+            for ($t = 0; $t -lt 18; $t++) {
               Start-Sleep -Seconds 1
               if ($vp.HasExited) { break }
               if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
@@ -379,7 +386,7 @@ jobs:
               if (Test-Path $logFile) { Remove-Item $logFile -Force -ErrorAction SilentlyContinue }
               $vp = Start-Process -FilePath $ovpnExe -ArgumentList "--config",$cfgFile.FullName,"--log",$logFile -PassThru -WindowStyle Hidden
               $ready = $false
-              for ($t = 0; $t -lt 12; $t++) {
+              for ($t = 0; $t -lt 18; $t++) {
                 Start-Sleep -Seconds 1
                 if ($vp.HasExited) { break }
                 if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
