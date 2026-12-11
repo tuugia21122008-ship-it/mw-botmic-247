@@ -154,7 +154,17 @@ jobs:
           Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -ErrorAction SilentlyContinue | Out-Null
           Install-Module -Name AudioDeviceCmdlets -Force -SkipPublisherCheck -ErrorAction SilentlyContinue
           Import-Module AudioDeviceCmdlets -ErrorAction SilentlyContinue
-          $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE Input*" -and $_.Name -notlike "*Hi-Fi*" } | Select-Object -First 1
+          $playDev = $null
+          for ($waitAud = 0; $waitAud -lt 15; $waitAud++) {
+            $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE Input*" -and $_.Name -notlike "*Hi-Fi*" } | Select-Object -First 1
+            if ($playDev) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $playDev) {
+            Write-Host "[!] Warning: CABLE Input (VB-Audio Virtual Cable) not found after 15s wait; listing all Playback devices:"
+            Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" } | ForEach-Object { Write-Host "  [play] $($_.Name)" }
+            $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE*" -and $_.Name -notlike "*Hi-Fi*" } | Select-Object -First 1
+          }
           if (-not $playDev) { $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE*" } | Select-Object -First 1 }
           if ($playDev) {
             Set-AudioDevice -ID $playDev.ID -DefaultOnly -ErrorAction SilentlyContinue | Out-Null
