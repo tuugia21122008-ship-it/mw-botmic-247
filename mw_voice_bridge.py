@@ -53,7 +53,7 @@ def resolve_default_voice_channel() -> int:
             return int(cid)
     except Exception:
         pass
-    return 1486965252368105527  # Gaming voice channel
+    return 1581009804816556195  # Gaming voice channel
 
 
 def is_mw_voice_running() -> bool:

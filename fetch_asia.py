@@ -102,7 +102,7 @@ def main() -> int:
                     if not ln.strip().startswith(("redirect-gateway", "cipher ", "data-ciphers"))
                 ]
                 cleaned_cfg = "\n".join(cleaned_lines)
-                is_udp = bool(re.search(r"^\s*proto\s+udp\b", cfg, re.MULTILINE))
+                is_udp = bool(re.search(r"^\s*proto\s+udp[46]?\b", cfg, re.MULTILINE | re.IGNORECASE))
                 port = _extract_remote_port(cfg)
                 item = (-score, 0 if is_udp else 1, cc, ip, port, cleaned_cfg)
                 if cc == "VN":

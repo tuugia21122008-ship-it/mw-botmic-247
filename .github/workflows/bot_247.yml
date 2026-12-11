@@ -106,10 +106,10 @@ jobs:
             Set-ItemProperty -Path $micReg -Name "Value" -Value "Allow" -Type String -Force -ErrorAction SilentlyContinue
           }
 
-          $cacheDir = "$RUNNER_TEMP\vbcable_cache"
+          $cacheDir = "$env:RUNNER_TEMP\vbcable_cache"
           New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
           $vbZip = "$cacheDir\vbcable.zip"
-          $vbDir = "$RUNNER_TEMP\vbcable"
+          $vbDir = "$env:RUNNER_TEMP\vbcable"
           if (-not (Test-Path $vbZip)) {
             Invoke-WebRequest -Uri "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip" -OutFile $vbZip -UseBasicParsing
           }
@@ -135,7 +135,7 @@ jobs:
 
           # Install VB-Audio Hi-Fi Cable (Cable 2) so Discord->MiniWorld 2-way mic uses an isolated virtual cable (0 echo)
           $hfZip = "$cacheDir\hificable.zip"
-          $hfDir = "$RUNNER_TEMP\hificable"
+          $hfDir = "$env:RUNNER_TEMP\hificable"
           try {
             if (-not (Test-Path $hfZip)) {
               Invoke-WebRequest -Uri "https://download.vb-audio.com/Download_CABLE/HiFiCableAsioBridgeSetup_v1007.zip" -OutFile $hfZip -UseBasicParsing
@@ -274,7 +274,13 @@ jobs:
             }
           }
           python "$PWD\fetch_asia.py" $ovpnDir
-          if ($LASTEXITCODE -ne 0) { throw "fetch_asia.py failed" }
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path "$ovpnDir\00_secret_vn.ovpn") {
+              Write-Host "[!] fetch_asia.py exited with $LASTEXITCODE, but 00_secret_vn.ovpn is present; continuing with secret profile."
+            } else {
+              throw "fetch_asia.py failed and no 00_secret_vn.ovpn profile is available"
+            }
+          }
 
           $subnets = @("43.0.0.0","47.52.0.0","47.74.0.0","47.75.0.0","47.89.0.0","47.90.0.0","47.91.0.0","47.106.0.0","47.252.0.0","49.51.0.0","101.32.0.0","119.8.0.0","119.28.0.0","124.156.0.0","124.243.0.0","128.1.45.0","129.226.0.0","150.109.0.0","155.102.59.0","156.59.130.0","162.62.0.0","164.52.1.0","170.106.0.0")
           $connectedAsia = $false
@@ -395,10 +401,19 @@ jobs:
             if ($uid -lt 1000000000) { $uid += 1000000000 }
             $hdr = @{ Authorization = "Bot $($env:DISCORD_TOKEN.Trim())"; "User-Agent" = "DiscordBot (https://miniworld.local, 1.0)"; "Content-Type" = "application/json; charset=utf-8" }
             $initBody = [System.Text.Encoding]::UTF8.GetBytes((@{ content = "🔊 Đang khôi phục phiên nghe phòng ``$uid`` trên GitHub 24/7..." } | ConvertTo-Json -Compress))
-            $sent = Invoke-RestMethod -Uri "https://discord.com/api/v10/channels/1486965252368105527/messages" -Headers $hdr -Method Post -Body $initBody
+            $voiceChId = "1581009804816556195"
+            if (Test-Path "$PWD\mw_channels.json") {
+              try {
+                $chCfg = Get-Content "$PWD\mw_channels.json" -Raw | ConvertFrom-Json
+                if ($chCfg.channels -and $chCfg.channels.voice_chat -and "$($chCfg.channels.voice_chat)" -match '^\d+$') {
+                  $voiceChId = "$($chCfg.channels.voice_chat)"
+                }
+              } catch {}
+            }
+            $sent = Invoke-RestMethod -Uri "https://discord.com/api/v10/channels/$voiceChId/messages" -Headers $hdr -Method Post -Body $initBody
             $state = @{
               active = $true
-              channel_id = "1486965252368105527"
+              channel_id = "$voiceChId"
               message_id = "$($sent.id)"
               rid = "$uid"
               room_owner = $uid
