@@ -16,6 +16,10 @@ on:
         description: "Chế độ ?autobotlag (single hoặc all)"
         required: false
         default: "single"
+      perm_b64:
+        description: "Nội bộ: tự chuyển tiếp mw_permissions.json đã đổi qua ?quyen sang chu kỳ 5h30p tiếp theo"
+        required: false
+        default: ""
   schedule:
     # Safety watchdog every 30 minutes in case a self-chained run was skipped.
     - cron: "*/30 * * * *"
@@ -335,6 +339,7 @@ jobs:
           MW_POOL_KEY: ${{ secrets.MW_POOL_KEY }}
           MW_BOT_POOL_JSON: ${{ secrets.MW_BOT_POOL_JSON }}
           AUTO_ROOM_UID: ${{ inputs.room_uid || vars.MW_AUTO_BOTMIC_UID || '' }}
+          PERM_B64: ${{ inputs.perm_b64 || '' }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:DISCORD_TOKEN)) {
             throw "Missing GitHub Secret: DISCORD_TOKEN"
@@ -346,6 +351,16 @@ jobs:
             python -c "import os, lzma, nacl.secret; box=nacl.secret.SecretBox(bytes.fromhex(os.environ['MW_POOL_KEY'].strip())); raw=lzma.decompress(box.decrypt(open('mw_bot_pool.enc','rb').read())); open('mw_bot_pool.json','wb').write(raw); print('[+] Decrypted mw_bot_pool.json:', len(raw), 'bytes')"
           } elseif (-not [string]::IsNullOrWhiteSpace($env:MW_BOT_POOL_JSON)) {
             [System.IO.File]::WriteAllText("$PWD\mw_bot_pool.json", $env:MW_BOT_POOL_JSON, (New-Object System.Text.UTF8Encoding($false)))
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:PERM_B64)) {
+            try {
+              $permJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:PERM_B64.Trim()))
+              $null = $permJson | ConvertFrom-Json
+              [System.IO.File]::WriteAllText("$PWD\mw_permissions.json", $permJson, (New-Object System.Text.UTF8Encoding($false)))
+              Write-Host "[+] Applied carried-over mw_permissions.json from previous 5h30m cycle"
+            } catch {
+              Write-Host "[!] Ignored invalid perm_b64: $_"
+            }
           }
 
           # Allow mw_bot.exe and mw_voice.exe UDP traffic through Windows Firewall
@@ -556,6 +571,7 @@ jobs:
           FWD_ROOM: ${{ inputs.room_uid || '' }}
           FWD_LAG: ${{ inputs.lag_uid || '' }}
           FWD_LAG_MODE: ${{ inputs.lag_mode || 'single' }}
+          FWD_PERM_B64: ${{ inputs.perm_b64 || '' }}
         run: |
           $fwdLag = $env:FWD_LAG
           $fwdLagMode = $env:FWD_LAG_MODE
@@ -570,9 +586,22 @@ jobs:
               }
             } catch {}
           }
+          $fwdPerm = $env:FWD_PERM_B64
+          if (Test-Path "$PWD\mw_permissions.json") {
+            git diff --quiet -- mw_permissions.json 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              $permBytes = [System.IO.File]::ReadAllBytes("$PWD\mw_permissions.json")
+              $fwdPerm = [System.Convert]::ToBase64String($permBytes)
+            } else {
+              $fwdPerm = ""
+            }
+          }
           $args = @("workflow", "run", "bot_247.yml")
           if (-not [string]::IsNullOrWhiteSpace($env:FWD_ROOM)) { $args += @("-f", "room_uid=$env:FWD_ROOM") }
           if (-not [string]::IsNullOrWhiteSpace($fwdLag)) {
             $args += @("-f", "lag_uid=$fwdLag", "-f", "lag_mode=$fwdLagMode")
+          }
+          if (-not [string]::IsNullOrWhiteSpace($fwdPerm)) {
+            $args += @("-f", "perm_b64=$fwdPerm")
           }
           & gh @args
