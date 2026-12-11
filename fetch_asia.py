@@ -120,20 +120,20 @@ def main() -> int:
     # Pre-check TCP candidates in parallel (~1.5s) so dead/firewalled TCP nodes (including VN TCP) are dropped before OpenVPN tries them.
     vn_tcp = [it for it in buckets["vn"] if it[1] == 1]
     tcp_all = vn_tcp[:10] + buckets["sea_tcp"][:10] + buckets["jpkr_tcp"][:14]
-    live_tcp_ips = set()
+    live_tcp_eps = set()
     if tcp_all:
         with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
-            fmap = {ex.submit(_tcp_reachable, it[3], it[4]): it[3] for it in tcp_all if it[4] > 0}
-            for f, ip in fmap.items():
+            fmap = {ex.submit(_tcp_reachable, it[3], it[4]): (it[3], it[4]) for it in tcp_all if it[4] > 0}
+            for f, ep in fmap.items():
                 try:
                     if f.result():
-                        live_tcp_ips.add(ip)
+                        live_tcp_eps.add(ep)
                 except Exception:
                     pass
 
-    live_vn = [it for it in buckets["vn"] if it[1] == 0 or it[3] in live_tcp_ips]
-    live_sea_tcp = [it for it in buckets["sea_tcp"] if it[3] in live_tcp_ips]
-    live_jpkr_tcp = [it for it in buckets["jpkr_tcp"] if it[3] in live_tcp_ips]
+    live_vn = [it for it in buckets["vn"] if it[1] == 0 or (it[3], it[4]) in live_tcp_eps]
+    live_sea_tcp = [it for it in buckets["sea_tcp"] if (it[3], it[4]) in live_tcp_eps]
+    live_jpkr_tcp = [it for it in buckets["jpkr_tcp"] if (it[3], it[4]) in live_tcp_eps]
 
     # Balanced selection: VN first -> 3 SEA UDP -> 4 live SEA TCP -> 3 JP/KR UDP -> 6 live JP/KR TCP.
     selected = []
@@ -155,7 +155,7 @@ def main() -> int:
     take(buckets["jpkr_udp"], 3)
     take(live_jpkr_tcp, 6)
     if len(selected) < 16:
-        take(buckets["sea_udp"] + buckets["jpkr_udp"] + buckets["sea_tcp"] + buckets["jpkr_tcp"], 16 - len(selected))
+        take(buckets["sea_udp"] + buckets["jpkr_udp"] + live_sea_tcp + live_jpkr_tcp, 16 - len(selected))
 
     auth_path = os.path.join(out_dir, "vpngate_auth.txt")
     with open(auth_path, "w", encoding="ascii") as af:
@@ -168,7 +168,7 @@ def main() -> int:
         with open(p, "w", encoding="utf-8") as f:
             f.write(cfg + "\n" + auth_line + CLEAN_EXTRA_OVPN)
         saved += 1
-    print(f"SAVED_OVPN={saved} (live_tcp={len(live_tcp_ips)})")
+    print(f"SAVED_OVPN={saved} (live_tcp={len(live_tcp_eps)})")
     return 0 if saved > 0 else 1
 
 if __name__ == "__main__":

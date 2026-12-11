@@ -281,7 +281,7 @@ jobs:
             for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
               foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
               $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
-              if (Test-Path $logFile) { Remove-Item $logFile -Force }
+              if (Test-Path $logFile) { Remove-Item $logFile -Force -ErrorAction SilentlyContinue }
               $ovpnArgs = @("--config", $cfgFile.FullName, "--log", $logFile)
               $extraTag = ""
               if ($isSecret -and $attempt -ge 2) {
@@ -314,7 +314,10 @@ jobs:
               if (Test-Path $logFile) {
                 Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
               }
-              if (-not $vp.HasExited) { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue }
+              if (-not $vp.HasExited) {
+                Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue
+                try { $vp.WaitForExit(3000) | Out-Null } catch {}
+              }
               foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
               Start-Sleep -Milliseconds 500
             }
@@ -476,7 +479,10 @@ jobs:
                 if (Test-Path $logFile) {
                   Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
                 }
-                if (-not $vp.HasExited) { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue }
+                if (-not $vp.HasExited) {
+                  Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue
+                  try { $vp.WaitForExit(3000) | Out-Null } catch {}
+                }
                 foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
                 Start-Sleep -Milliseconds 500
               }
