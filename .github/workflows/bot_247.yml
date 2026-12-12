@@ -28,14 +28,36 @@ permissions:
   contents: read
   actions: write
 
-concurrency:
-  group: mw-bot-mic-247
-  cancel-in-progress: false
-
 jobs:
+  watchdog:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: mw-bot-mic-247-watchdog
+      cancel-in-progress: true
+    steps:
+      - name: Ensure 24/7 bot workflow is active or queued
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          active=$(gh run list --workflow=bot_247.yml --limit 20 --json databaseId,status --jq "[.[] | select(.databaseId != ${{ github.run_id }} and (.status == \"in_progress\" or .status == \"queued\" or .status == \"waiting\" or .status == \"requested\" or .status == \"pending\"))] | length" 2>/dev/null || echo "0")
+          active=${active:-0}
+          if [ "$active" -gt 0 ]; then
+            echo "Bot 24/7 already has $active active/queued run(s); watchdog skipping without touching concurrency queue."
+            exit 0
+          fi
+          echo "No active/queued Bot 24/7 run found; dispatching recovery workflow_dispatch..."
+          gh workflow run bot_247.yml
+
   run-bot:
+    if: github.event_name != 'schedule'
     runs-on: windows-latest
     timeout-minutes: 350
+    concurrency:
+      group: mw-bot-mic-247
+      cancel-in-progress: false
     steps:
       - name: Check if another run is already active
         id: guard
@@ -44,7 +66,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          $active = (gh run list --workflow=bot_247.yml --status=in_progress --json databaseId --jq "[.[] | select(.databaseId != ${{ github.run_id }})] | length" 2>$null)
+          $active = (gh run list --workflow=bot_247.yml --status=in_progress --limit 20 --json databaseId,event --jq "[.[] | select(.databaseId != ${{ github.run_id }} and .event != \"schedule\")] | length" 2>$null)
           if (-not $active) { $active = "0" }
           if ([int]$active -gt 0) {
             "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8

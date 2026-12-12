@@ -489,6 +489,7 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
     client = discord.Client(intents=intents)
     stop_event = asyncio.Event()
     started_at = time.monotonic()
+    bridge_started = False
 
     def request_stop(reason: str) -> None:
         if not stop_event.is_set():
@@ -497,6 +498,11 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
 
     @client.event
     async def on_ready() -> None:
+        nonlocal bridge_started
+        if bridge_started:
+            log(f"[*] Gateway re-ready received as {client.user} (bridge already running, ignoring duplicate on_ready)")
+            return
+        bridge_started = True
         log(f"[+] Voice bridge logged in as {client.user} -> connecting to channel {channel_id}")
         ch = client.get_channel(channel_id)
         if ch is None:
@@ -522,6 +528,12 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                 nonlocal source, receiver
                 if source is None or source._closed:
                     source = WasapiLoopbackSource()
+                existing_vc = getattr(getattr(ch, "guild", None), "voice_client", None)
+                if existing_vc is not None:
+                    try:
+                        await existing_vc.disconnect(force=True)
+                    except Exception:
+                        pass
                 new_vc = await ch.connect(timeout=20.0, reconnect=True, self_deaf=False, self_mute=False)
                 dave_ver = getattr(getattr(new_vc, "_connection", None), "dave_protocol_version", None)
                 log(f"[+] Connected to voice channel '{ch.name}' ({ch.id}) dave_ver={dave_ver}")
