@@ -42,7 +42,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          active=$(gh run list --workflow=bot_247.yml --limit 20 --json databaseId,status --jq "[.[] | select(.databaseId != ${{ github.run_id }} and (.status == \"in_progress\" or .status == \"queued\" or .status == \"waiting\" or .status == \"requested\" or .status == \"pending\"))] | length" 2>/dev/null || echo "0")
+          active=$(gh run list --workflow=bot_247.yml --limit 20 --json databaseId,status --jq '[.[] | select(.databaseId != ${{ github.run_id }} and (.status == "in_progress" or .status == "queued" or .status == "waiting" or .status == "requested" or .status == "pending"))] | length' 2>/dev/null || echo "0")
           active=${active:-0}
           if [ "$active" -gt 0 ]; then
             echo "Bot 24/7 already has $active active/queued run(s); watchdog skipping without touching concurrency queue."
@@ -66,9 +66,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          $active = (gh run list --workflow=bot_247.yml --status=in_progress --limit 20 --json databaseId,event --jq "[.[] | select(.databaseId != ${{ github.run_id }} and .event != \"schedule\")] | length" 2>$null)
-          if (-not $active) { $active = "0" }
-          if ([int]$active -gt 0) {
+          $runsJson = gh run list --workflow=bot_247.yml --status=in_progress --limit 20 --json databaseId,event 2>$null
+          $runs = if ($runsJson) { @($runsJson | ConvertFrom-Json) } else { @() }
+          $active = @($runs | Where-Object { $_.databaseId -ne ${{ github.run_id }} -and $_.event -ne 'schedule' }).Count
+          if ($active -gt 0) {
             "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             Write-Host "Another Bot 24/7 run is already active; skipping."
           } else {
