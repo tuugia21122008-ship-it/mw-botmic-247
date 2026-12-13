@@ -709,10 +709,10 @@ jobs:
             if (-not [string]::IsNullOrWhiteSpace($fwdLagCh)) { $args += @("-f", "lag_ch=$fwdLagCh") }
             if (-not [string]::IsNullOrWhiteSpace($fwdLagHits) -and $fwdLagHits -ne "0") { $args += @("-f", "lag_hits=$fwdLagHits") }
           }
-          if (-not [string]::IsNullOrWhiteSpace($fwdLagB64) -and $fwdLagB64.Length -le 60000) {
+          if (-not [string]::IsNullOrWhiteSpace($fwdLagB64) -and $fwdLagB64.Length -le 28000) {
             $args += @("-f", "lag_b64=$fwdLagB64")
           }
-          if (-not [string]::IsNullOrWhiteSpace($fwdXoaB64) -and $fwdXoaB64.Length -le 60000) {
+          if (-not [string]::IsNullOrWhiteSpace($fwdXoaB64) -and $fwdXoaB64.Length -le 28000) {
             $args += @("-f", "xoa_b64=$fwdXoaB64")
           }
           if (-not [string]::IsNullOrWhiteSpace($fwdPerm)) {
