@@ -28,6 +28,14 @@ on:
         description: "Nội bộ: tự chuyển tiếp mw_permissions.json đã đổi qua ?quyen sang chu kỳ 5h30p tiếp theo"
         required: false
         default: ""
+      lag_b64:
+        description: "Nội bộ: tự chuyển tiếp mw_botlag_state.json (kèm thống kê từng UID) qua chu kỳ 5h30p"
+        required: false
+        default: ""
+      xoa_b64:
+        description: "Nội bộ: tự chuyển tiếp mw_xoanguoi_state.json (?autoxoanguoi 24/7) qua chu kỳ 5h30p"
+        required: false
+        default: ""
   schedule:
     # Safety watchdog every 30 minutes in case a self-chained run was skipped.
     - cron: "*/30 * * * *"
@@ -377,6 +385,8 @@ jobs:
           MW_BOT_POOL_JSON: ${{ secrets.MW_BOT_POOL_JSON }}
           AUTO_ROOM_UID: ${{ inputs.room_uid || vars.MW_AUTO_BOTMIC_UID || '' }}
           PERM_B64: ${{ inputs.perm_b64 || '' }}
+          LAG_B64: ${{ inputs.lag_b64 || '' }}
+          XOA_B64: ${{ inputs.xoa_b64 || '' }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:DISCORD_TOKEN)) {
             throw "Missing GitHub Secret: DISCORD_TOKEN"
@@ -397,6 +407,26 @@ jobs:
               Write-Host "[+] Applied carried-over mw_permissions.json from previous 5h30m cycle"
             } catch {
               Write-Host "[!] Ignored invalid perm_b64: $_"
+            }
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:LAG_B64)) {
+            try {
+              $lagJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:LAG_B64.Trim()))
+              $null = $lagJson | ConvertFrom-Json
+              [System.IO.File]::WriteAllText("$PWD\mw_botlag_state.json", $lagJson, (New-Object System.Text.UTF8Encoding($false)))
+              Write-Host "[+] Applied carried-over mw_botlag_state.json from previous 5h30m cycle"
+            } catch {
+              Write-Host "[!] Ignored invalid lag_b64: $_"
+            }
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:XOA_B64)) {
+            try {
+              $xoaJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:XOA_B64.Trim()))
+              $null = $xoaJson | ConvertFrom-Json
+              [System.IO.File]::WriteAllText("$PWD\mw_xoanguoi_state.json", $xoaJson, (New-Object System.Text.UTF8Encoding($false)))
+              Write-Host "[+] Applied carried-over mw_xoanguoi_state.json from previous 5h30m cycle"
+            } catch {
+              Write-Host "[!] Ignored invalid xoa_b64: $_"
             }
           }
 
@@ -464,6 +494,8 @@ jobs:
           MW_AUTO_BOTLAG_MODE: ${{ inputs.lag_mode || vars.MW_AUTO_BOTLAG_MODE || 'single' }}
           MW_AUTO_BOTLAG_CH: ${{ inputs.lag_ch || '' }}
           MW_AUTO_BOTLAG_HITS: ${{ inputs.lag_hits || '0' }}
+          MW_AUTO_XOANGUOI_UID: ${{ vars.MW_AUTO_XOANGUOI_UID || '' }}
+          MW_AUTO_XOANGUOI_MODE: ${{ vars.MW_AUTO_XOANGUOI_MODE || 'single' }}
           VN_OVPN_B64: ${{ secrets.VN_OVPN_B64 }}
         run: |
           try { tzutil /s "SE Asia Standard Time" | Out-Null; Write-Host "[+] Timezone set to UTC+7 (SE Asia Standard Time)" } catch {}
@@ -621,12 +653,15 @@ jobs:
           FWD_LAG_MODE: ${{ inputs.lag_mode || 'single' }}
           FWD_LAG_CH: ${{ inputs.lag_ch || '' }}
           FWD_LAG_HITS: ${{ inputs.lag_hits || '0' }}
+          FWD_LAG_B64: ${{ inputs.lag_b64 || '' }}
+          FWD_XOA_B64: ${{ inputs.xoa_b64 || '' }}
           FWD_PERM_B64: ${{ inputs.perm_b64 || '' }}
         run: |
           $fwdLag = $env:FWD_LAG
           $fwdLagMode = $env:FWD_LAG_MODE
           $fwdLagCh = $env:FWD_LAG_CH
           $fwdLagHits = $env:FWD_LAG_HITS
+          $fwdLagB64 = $env:FWD_LAG_B64
           if (Test-Path "$PWD\mw_botlag_state.json") {
             try {
               $st = Get-Content "$PWD\mw_botlag_state.json" -Raw | ConvertFrom-Json
@@ -635,10 +670,25 @@ jobs:
                 if (-not [string]::IsNullOrWhiteSpace($st.mode)) { $fwdLagMode = "$($st.mode)" }
                 if (-not [string]::IsNullOrWhiteSpace($st.channel_id)) { $fwdLagCh = "$($st.channel_id)" }
                 if ($null -ne $st.hit_count) { $fwdLagHits = "$($st.hit_count)" }
+                $lagBytes = [System.IO.File]::ReadAllBytes("$PWD\mw_botlag_state.json")
+                $fwdLagB64 = [System.Convert]::ToBase64String($lagBytes)
               } elseif ($st.active -eq $false) {
                 $fwdLag = ""
                 $fwdLagCh = ""
                 $fwdLagHits = "0"
+                $fwdLagB64 = ""
+              }
+            } catch {}
+          }
+          $fwdXoaB64 = $env:FWD_XOA_B64
+          if (Test-Path "$PWD\mw_xoanguoi_state.json") {
+            try {
+              $xst = Get-Content "$PWD\mw_xoanguoi_state.json" -Raw | ConvertFrom-Json
+              if ($xst.active -eq $true -and -not [string]::IsNullOrWhiteSpace($xst.targets)) {
+                $xoaBytes = [System.IO.File]::ReadAllBytes("$PWD\mw_xoanguoi_state.json")
+                $fwdXoaB64 = [System.Convert]::ToBase64String($xoaBytes)
+              } elseif ($xst.active -eq $false) {
+                $fwdXoaB64 = ""
               }
             } catch {}
           }
@@ -658,6 +708,12 @@ jobs:
             $args += @("-f", "lag_uid=$fwdLag", "-f", "lag_mode=$fwdLagMode")
             if (-not [string]::IsNullOrWhiteSpace($fwdLagCh)) { $args += @("-f", "lag_ch=$fwdLagCh") }
             if (-not [string]::IsNullOrWhiteSpace($fwdLagHits) -and $fwdLagHits -ne "0") { $args += @("-f", "lag_hits=$fwdLagHits") }
+          }
+          if (-not [string]::IsNullOrWhiteSpace($fwdLagB64) -and $fwdLagB64.Length -le 60000) {
+            $args += @("-f", "lag_b64=$fwdLagB64")
+          }
+          if (-not [string]::IsNullOrWhiteSpace($fwdXoaB64) -and $fwdXoaB64.Length -le 60000) {
+            $args += @("-f", "xoa_b64=$fwdXoaB64")
           }
           if (-not [string]::IsNullOrWhiteSpace($fwdPerm)) {
             $args += @("-f", "perm_b64=$fwdPerm")
