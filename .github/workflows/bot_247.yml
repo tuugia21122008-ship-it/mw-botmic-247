@@ -248,6 +248,11 @@ jobs:
           print('ALL DEVICES:', [(d['index'], d['name'], d['maxInputChannels'], d['maxOutputChannels']) for d in devs])
           lbs = list(pa.get_loopback_device_info_generator())
           print('LOOPBACKS:', [d['name'] for d in lbs])
+          try:
+              def_lb = pa.get_default_wasapi_loopback()
+              print('DEFAULT_LOOPBACK:', def_lb['name'] if def_lb else None)
+          except Exception as exc_lb:
+              print('DEFAULT_LOOPBACK_ERR:', exc_lb)
           assert any('cable' in str(d['name']).lower() for d in devs), 'VB_CABLE_NOT_INSTALLED'
           wasapi = [pa.get_host_api_info_by_index(i)['index'] for i in range(pa.get_host_api_count()) if 'wasapi' in pa.get_host_api_info_by_index(i)['name'].lower()]
           wid = wasapi[0] if wasapi else -1

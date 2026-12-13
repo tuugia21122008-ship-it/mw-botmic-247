@@ -56,16 +56,31 @@ def resolve_default_voice_channel() -> int:
     return 1581009804816556195  # Gaming voice channel
 
 
-def is_mw_voice_running() -> bool:
+def get_mw_voice_pids() -> tuple[int, ...] | None:
     try:
         out = subprocess.check_output(
-            ["tasklist", "/FI", "IMAGENAME eq mw_voice.exe", "/NH"],
+            ["tasklist", "/FI", "IMAGENAME eq mw_voice.exe", "/FO", "CSV", "/NH"],
             creationflags=0x08000000,
             timeout=3,
         ).decode("utf-8", errors="ignore")
-        return "mw_voice.exe" in out.lower()
+        pids = []
+        for raw_ln in out.splitlines():
+            ln = raw_ln.strip()
+            if not ln or "mw_voice.exe" not in ln.lower():
+                continue
+            parts = [p.strip().strip('"') for p in ln.split(",")]
+            if len(parts) >= 2 and parts[1].isdigit():
+                pids.append(int(parts[1]))
+        return tuple(sorted(pids))
     except Exception:
+        return None
+
+
+def is_mw_voice_running() -> bool:
+    pids = get_mw_voice_pids()
+    if pids is None:
         return True
+    return len(pids) > 0
 
 
 class WasapiLoopbackSource(discord.AudioSource):
@@ -84,6 +99,9 @@ class WasapiLoopbackSource(discord.AudioSource):
         self._recent_max_rms = 0
         self._cb_count = 0
         self._last_cb_ts = time.monotonic()
+        self._priming = True
+        self._prime_waits = 0
+        self._underruns = 0
 
         candidates = []
         seen_idx = set()
@@ -201,17 +219,39 @@ class WasapiLoopbackSource(discord.AudioSource):
                 del self._buf[:-FRAME_BYTES]
         return (None, pyaudio.paContinue)
 
+    def reset_jitter_buffer(self) -> None:
+        with self._lock:
+            self._priming = True
+            self._prime_waits = 0
+
     def read(self) -> bytes:
         if self._closed:
             return b""
         self._frames_emitted += 1
         fr = None
         with self._lock:
-            # Keep latency tight on VM jitter spikes: if backlog > 12 frames (240ms), drop oldest excess.
-            while len(self._frames) > 12:
+            # Keep latency tight on VM jitter spikes: if backlog > 10 frames (200ms), drop oldest excess.
+            while len(self._frames) > 10:
                 self._frames.popleft()
-            if self._frames:
-                fr = self._frames.popleft()
+            if self._priming:
+                # Rebuild a small 3-frame (60ms) jitter cushion after startup, underrun, or room switch
+                # so Windows 15.6ms timer jitter never pins the queue permanently at q=0.
+                if len(self._frames) >= 3 or (self._frames and self._prime_waits >= 4):
+                    self._priming = False
+                    self._prime_waits = 0
+                    fr = self._frames.popleft()
+                else:
+                    if self._frames:
+                        self._prime_waits += 1
+                    else:
+                        self._prime_waits = 0
+            else:
+                if self._frames:
+                    fr = self._frames.popleft()
+                else:
+                    self._underruns += 1
+                    self._priming = True
+                    self._prime_waits = 0
         if fr is not None:
             rms = audioop.rms(fr, 2)
             if rms > 20:
@@ -533,6 +573,89 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
         vc = None
         source = None
         receiver = None
+        diag = {
+            "udp_ok": 0,
+            "udp_err": 0,
+            "last_udp_err": "",
+            "dave_tx_seq": 0,
+            "last_speak_ts": 0.0,
+        }
+
+        def attach_voice_diag_hooks(target_vc: discord.VoiceClient | None) -> None:
+            if target_vc is None:
+                return
+            t_conn = getattr(target_vc, "_connection", None)
+            if t_conn is not None and not getattr(t_conn, "_mw_udp_hooked", False):
+                orig_send_pkt = t_conn.send_packet
+
+                def wrapped_send_packet(packet: bytes) -> None:
+                    try:
+                        orig_send_pkt(packet)
+                        diag["udp_ok"] += 1
+                    except Exception as uerr:
+                        diag["udp_err"] += 1
+                        diag["last_udp_err"] = str(uerr)
+                        if diag["udp_err"] == 1 or (diag["udp_err"] % 50) == 0:
+                            log(f"[!] Voice UDP send_packet error (#{diag['udp_err']}): {uerr}")
+                        raise
+
+                t_conn.send_packet = wrapped_send_packet
+                t_conn._mw_udp_hooked = True
+
+            t_ws = getattr(t_conn, "ws", None) if t_conn is not None else None
+            if t_ws is not None and not getattr(t_ws, "_mw_diag_hooked", False):
+                orig_recv_json = t_ws.received_message
+
+                async def wrapped_recv_json(msg):
+                    try:
+                        if isinstance(msg, dict):
+                            op = msg.get("op")
+                            d = msg.get("d") or {}
+                            if op in (21, 22, 24, 31):
+                                log(f"[dave] rx op={op} d={d}")
+                            if op in (22, 24):
+                                diag["dave_tx_seq"] += 1
+                    except Exception:
+                        pass
+                    return await orig_recv_json(msg)
+
+                t_ws.received_message = wrapped_recv_json
+
+                orig_recv_bin = getattr(t_ws, "received_binary_message", None)
+                if orig_recv_bin is not None:
+                    async def wrapped_recv_bin(msg: bytes):
+                        op = msg[2] if (isinstance(msg, (bytes, bytearray)) and len(msg) >= 3) else -1
+                        if op in (29, 30):
+                            tid = struct.unpack_from(">H", msg, 3)[0] if len(msg) >= 5 else -1
+                            log(f"[dave] rx bin op={op} tid={tid} len={len(msg)}")
+                        res = await orig_recv_bin(msg)
+                        if op in (29, 30):
+                            diag["dave_tx_seq"] += 1
+                        return res
+
+                    t_ws.received_binary_message = wrapped_recv_bin
+                t_ws._mw_diag_hooked = True
+
+        async def reassert_speaking(target_vc: discord.VoiceClient | None, reason: str, toggle: bool = False) -> None:
+            if target_vc is None or not target_vc.is_connected():
+                return
+            now_mono = time.monotonic()
+            if not toggle and (now_mono - diag["last_speak_ts"]) < 1.5:
+                return
+            t_conn = getattr(target_vc, "_connection", None)
+            t_ws = getattr(t_conn, "ws", None) if t_conn is not None else None
+            if t_ws is None:
+                return
+            try:
+                if toggle:
+                    await t_ws.speak(discord.SpeakingState.none)
+                    await asyncio.sleep(0.05)
+                await t_ws.speak(discord.SpeakingState.voice)
+                diag["last_speak_ts"] = time.monotonic()
+                log(f"[voice] Re-asserted OP 5 SPEAKING ({reason}, toggle={toggle})")
+            except Exception as serr:
+                log(f"[!] Re-assert OP 5 SPEAKING failed ({reason}): {serr}")
+
         try:
             source = WasapiLoopbackSource()
 
@@ -547,6 +670,7 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     except Exception:
                         pass
                 new_vc = await ch.connect(timeout=20.0, reconnect=True, self_deaf=False, self_mute=False)
+                attach_voice_diag_hooks(new_vc)
                 dave_ver = getattr(getattr(new_vc, "_connection", None), "dave_protocol_version", None)
                 log(f"[+] Connected to voice channel '{ch.name}' ({ch.id}) dave_ver={dave_ver}")
                 if not new_vc.is_playing():
@@ -556,6 +680,16 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     receiver = DiscordToYouMeReceiver(new_vc)
                 else:
                     receiver.reattach(new_vc)
+                # Wait briefly for DAVE MLS handshake to complete, then re-send OP 5 SPEAKING
+                # so listeners receive a post-DAVE SSRC->UserID speaking frame.
+                if isinstance(dave_ver, int) and dave_ver >= 1:
+                    t_conn = getattr(new_vc, "_connection", None)
+                    for _ in range(25):
+                        t_ds = getattr(t_conn, "dave_session", None) if t_conn else None
+                        if t_ds is not None and getattr(t_ds, "ready", False):
+                            break
+                        await asyncio.sleep(0.1)
+                await reassert_speaking(new_vc, "post_connect", toggle=False)
                 return new_vc
 
             vc = await connect_and_play()
@@ -563,12 +697,28 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
             missing_voice_streak = 0
             disconnected_streak = 0
             dave_stuck_streak = 0
+            dave_member_desync_streak = 0
+            enc_stall_streak = 0
+            udp_stall_streak = 0
             reconnect_fail_streak = 0
             last_frames_emitted = -1
             frames_stalled_streak = 0
             last_cb_count = -1
             cb_stalled_streak = 0
             last_ws_id = id(getattr(getattr(vc, "_connection", None), "ws", None)) if vc else 0
+            prev_dave_ready = None
+            prev_dave_epoch = None
+            prev_dave_tx_seq = diag["dave_tx_seq"]
+            prev_listeners: set[int] = set()
+            prev_voice_pids = get_mw_voice_pids()
+            silent_ticks = 0
+            last_audio_frames_seen = source._non_silent_frames if source is not None else 0
+            last_speak_audio_frames = last_audio_frames_seen
+            last_periodic_speak_ts = time.monotonic()
+            prev_enc_ok = -1
+            prev_enc_fail = 0
+            prev_udp_ok = diag["udp_ok"]
+            prev_udp_err = diag["udp_err"]
             tick = 0
             while not stop_event.is_set():
                 await asyncio.sleep(1.0)
@@ -582,11 +732,45 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                 dave_ver = getattr(conn, "dave_protocol_version", None) if conn else None
                 can_enc = getattr(conn, "can_encrypt", None) if conn else None
                 dave_ready = (getattr(ds, "ready", None) if ds else None) if conn else None
+                dave_epoch = getattr(ds, "epoch", None) if ds is not None else None
+                dave_users: set[int] = set()
+                enc_ok = 0
+                enc_fail = 0
+                if ds is not None:
+                    try:
+                        for raw_du in ds.get_user_ids():
+                            s_du = str(raw_du)
+                            if s_du.isdigit():
+                                dave_users.add(int(s_du))
+                    except Exception:
+                        pass
+                    try:
+                        est = ds.get_encryption_stats()
+                        enc_ok = int(getattr(est, "successes", 0))
+                        enc_fail = int(getattr(est, "failures", 0))
+                    except Exception:
+                        pass
+
                 my_id = client.user.id if client.user is not None else 0
                 voice_states_map = getattr(getattr(vc, "channel", None), "voice_states", None) or {}
                 other_voice_ids = [uid for uid in voice_states_map.keys() if uid != my_id]
+                active_listener_ids = [
+                    uid for uid, vst in voice_states_map.items()
+                    if uid != my_id and not getattr(vst, "deaf", False) and not getattr(vst, "self_deaf", False)
+                ]
+
+                cur_voice_pids = get_mw_voice_pids()
+                voice_pid_rotated = (
+                    cur_voice_pids is not None
+                    and prev_voice_pids is not None
+                    and len(cur_voice_pids) > 0
+                    and cur_voice_pids != prev_voice_pids
+                )
+                if cur_voice_pids is not None and len(cur_voice_pids) > 0:
+                    prev_voice_pids = cur_voice_pids
 
                 if is_conn:
+                    attach_voice_diag_hooks(vc)
                     cur_ws = getattr(conn, "ws", None)
                     cur_ws_id = id(cur_ws) if cur_ws is not None else 0
                     ws_changed = (cur_ws_id != 0 and last_ws_id != 0 and cur_ws_id != last_ws_id)
@@ -601,11 +785,14 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                         reconnect_fail_streak = 0
                         if receiver is not None:
                             receiver.reattach(vc)
-                        try:
-                            if cur_ws is not None:
-                                await cur_ws.speak(discord.SpeakingState.voice)
-                        except Exception:
-                            pass
+                        await reassert_speaking(vc, "ws_recovered", toggle=True)
+
+                    if voice_pid_rotated:
+                        log(f"[audio] Detected mw_voice.exe room switch (pids={cur_voice_pids}) -> resetting jitter buffer & OP 5")
+                        if source is not None:
+                            source.reset_jitter_buffer()
+                        await reassert_speaking(vc, "room_switch", toggle=True)
+
                     if not vc.is_playing():
                         try:
                             if source is None or source._closed:
@@ -616,6 +803,7 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                             cb_stalled_streak = 0
                             last_frames_emitted = source._frames_emitted
                             last_cb_count = source._cb_count
+                            await reassert_speaking(vc, "player_resumed", toggle=False)
                             log("[+] Resumed WASAPI loopback player")
                         except Exception as play_err:
                             log(f"[!] Resume player failed: {play_err}")
@@ -641,30 +829,112 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                             cb_stalled_streak = 0
 
                         if need_reopen_audio:
-                            log(f"[!] Audio stalled ({reopen_reason}) -> restarting loopback source")
+                            log(f"[!] Audio stalled ({reopen_reason}) -> swapping fresh loopback source")
+                            old_source = source
+                            new_source = WasapiLoopbackSource()
+                            swapped = False
+                            if vc.is_playing():
+                                try:
+                                    vc.source = new_source
+                                    source = new_source
+                                    swapped = True
+                                except Exception as swap_err:
+                                    log(f"[!] vc.source hot-swap failed ({swap_err}), falling back to stop+play")
+                            if not swapped:
+                                old_player = getattr(vc, "_player", None)
+                                try:
+                                    vc.stop()
+                                except Exception:
+                                    pass
+                                if old_player is not None and old_player.is_alive():
+                                    old_player.join(timeout=0.5)
+                                source = new_source
+                                vc.play(source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
                             try:
-                                vc.stop()
+                                old_source.cleanup()
                             except Exception:
                                 pass
-                            try:
-                                source.cleanup()
-                            except Exception:
-                                pass
-                            source = WasapiLoopbackSource()
-                            vc.play(source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
                             frames_stalled_streak = 0
                             cb_stalled_streak = 0
                             last_frames_emitted = source._frames_emitted
                             last_cb_count = source._cb_count
+                            await reassert_speaking(vc, "audio_reopened", toggle=True)
+
+                    # Re-assert OP 5 SPEAKING on DAVE transitions, new listeners, wake-from-silence, and periodic keepalive.
+                    cur_listeners_set = set(other_voice_ids)
+                    new_listeners = cur_listeners_set - prev_listeners
+                    prev_listeners = cur_listeners_set
+
+                    cur_audio_frames = source._non_silent_frames if source is not None else 0
+                    audio_advanced_now = (cur_audio_frames > last_audio_frames_seen)
+                    woke_from_silence = (silent_ticks >= 5 and audio_advanced_now)
+                    if audio_advanced_now:
+                        silent_ticks = 0
+                        last_audio_frames_seen = cur_audio_frames
+                    else:
+                        silent_ticks += 1
+
+                    dave_just_ready = (dave_ready is True and prev_dave_ready is not True)
+                    dave_epoch_changed = (dave_epoch is not None and prev_dave_epoch is not None and dave_epoch != prev_dave_epoch)
+                    dave_tx_bumped = (diag["dave_tx_seq"] != prev_dave_tx_seq)
+                    prev_dave_ready = dave_ready
+                    prev_dave_epoch = dave_epoch
+                    prev_dave_tx_seq = diag["dave_tx_seq"]
+
+                    if dave_just_ready or dave_epoch_changed or dave_tx_bumped:
+                        await reassert_speaking(vc, f"dave_transition(epoch={dave_epoch},ready={dave_ready})", toggle=True)
+                    elif new_listeners:
+                        await reassert_speaking(vc, f"listener_joined({sorted(new_listeners)})", toggle=True)
+                    elif woke_from_silence:
+                        await reassert_speaking(vc, "audio_resumed_after_silence", toggle=True)
+                    elif (time.monotonic() - last_periodic_speak_ts) >= 25.0 and cur_audio_frames > last_speak_audio_frames:
+                        last_periodic_speak_ts = time.monotonic()
+                        last_speak_audio_frames = cur_audio_frames
+                        await reassert_speaking(vc, "periodic_active_audio", toggle=False)
+
                     # Only treat DAVE not-ready as stuck when at least one other listener is in the voice channel.
                     # Use voice_states (NOT channel.members) because intents.members is False so member cache is empty.
                     if other_voice_ids and isinstance(dave_ver, int) and dave_ver >= 1 and (can_enc is not True or dave_ready is False):
                         dave_stuck_streak += 1
                     else:
                         dave_stuck_streak = 0
+
+                    # Detect DAVE MLS membership desync: non-deafened listeners exist in channel,
+                    # DAVE claims ready, yet none of them are in our MLS encryption group.
+                    if active_listener_ids and isinstance(dave_ver, int) and dave_ver >= 1 and can_enc is True and dave_ready is True:
+                        if not any(uid in dave_users for uid in active_listener_ids):
+                            dave_member_desync_streak += 1
+                        else:
+                            dave_member_desync_streak = 0
+                    else:
+                        dave_member_desync_streak = 0
+
+                    # Detect silent encryption or UDP send stalls while player is supposedly emitting frames.
+                    if other_voice_ids and can_enc is True and dave_ready is True and source is not None and source._frames_emitted > 50:
+                        if (enc_fail - prev_enc_fail) >= 5 or (prev_enc_ok >= 0 and enc_ok == prev_enc_ok and frames_stalled_streak == 0):
+                            enc_stall_streak += 1
+                        else:
+                            enc_stall_streak = 0
+                    else:
+                        enc_stall_streak = 0
+                    prev_enc_ok = enc_ok
+                    prev_enc_fail = enc_fail
+
+                    if source is not None and source._frames_emitted > 50:
+                        if (diag["udp_err"] - prev_udp_err) >= 10 or (diag["udp_ok"] == prev_udp_ok and frames_stalled_streak == 0):
+                            udp_stall_streak += 1
+                        else:
+                            udp_stall_streak = 0
+                    else:
+                        udp_stall_streak = 0
+                    prev_udp_ok = diag["udp_ok"]
+                    prev_udp_err = diag["udp_err"]
                 else:
                     disconnected_streak += 1
                     dave_stuck_streak = 0
+                    dave_member_desync_streak = 0
+                    enc_stall_streak = 0
+                    udp_stall_streak = 0
                     frames_stalled_streak = 0
                     cb_stalled_streak = 0
 
@@ -677,10 +947,11 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     log(
                         f"[stat] connected={is_conn} playing={vc.is_playing()} "
                         f"can_enc={can_enc} dave_ready={dave_ready} "
-                        f"dave_ver={dave_ver} listeners={len(other_voice_ids)} "
+                        f"dave_ver={dave_ver} epoch={dave_epoch} dave_u={len(dave_users)} listeners={len(other_voice_ids)} "
+                        f"enc_ok={enc_ok} enc_fail={enc_fail} udp_ok={diag['udp_ok']} udp_err={diag['udp_err']} "
                         f"frames={source._frames_emitted} audio_frames={source._non_silent_frames} "
                         f"cb={source._cb_count} active={source.is_stream_active()} "
-                        f"peak_rms={source._recent_max_rms} q={len(source._frames)}{talk_info}"
+                        f"peak_rms={source._recent_max_rms} q={len(source._frames)} underrun={source._underruns}{talk_info}"
                     )
                     source._recent_max_rms = 0
 
@@ -691,7 +962,7 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     request_stop("max_duration_reached")
                     break
                 if watch_voice:
-                    if is_mw_voice_running():
+                    if cur_voice_pids is None or len(cur_voice_pids) > 0:
                         missing_voice_streak = 0
                     else:
                         missing_voice_streak += 1
@@ -704,6 +975,15 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                 if dave_stuck_streak >= 8:
                     need_hard_reconnect = True
                     reconnect_reason = f"dave_stuck_{dave_stuck_streak}s(can_enc={can_enc},dave_ready={dave_ready},listeners={len(other_voice_ids)})"
+                elif dave_member_desync_streak >= 10:
+                    need_hard_reconnect = True
+                    reconnect_reason = f"dave_member_desync_{dave_member_desync_streak}s(active={active_listener_ids},dave_u={sorted(dave_users)},epoch={dave_epoch})"
+                elif enc_stall_streak >= 8:
+                    need_hard_reconnect = True
+                    reconnect_reason = f"dave_enc_stall_{enc_stall_streak}s(enc_ok={enc_ok},enc_fail={enc_fail})"
+                elif udp_stall_streak >= 8:
+                    need_hard_reconnect = True
+                    reconnect_reason = f"udp_send_stall_{udp_stall_streak}s(udp_ok={diag['udp_ok']},udp_err={diag['udp_err']},last={diag['last_udp_err']})"
                 elif disconnected_streak >= 15:
                     need_hard_reconnect = True
                     reconnect_reason = f"disconnected_{disconnected_streak}s"
@@ -712,7 +992,10 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     log(f"[!] Triggering clean voice reconnect: {reconnect_reason}")
                     try:
                         if vc and vc.is_playing():
+                            old_p = getattr(vc, "_player", None)
                             vc.stop()
+                            if old_p is not None and old_p.is_alive():
+                                old_p.join(timeout=0.5)
                     except Exception:
                         pass
                     try:
@@ -729,15 +1012,25 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     vc = None
                     disconnected_streak = 0
                     dave_stuck_streak = 0
+                    dave_member_desync_streak = 0
+                    enc_stall_streak = 0
+                    udp_stall_streak = 0
                     frames_stalled_streak = 0
                     cb_stalled_streak = 0
                     last_frames_emitted = -1
                     last_cb_count = -1
                     last_ws_id = 0
+                    prev_dave_ready = None
+                    prev_dave_epoch = None
+                    prev_enc_ok = -1
+                    prev_enc_fail = 0
                     await asyncio.sleep(1.5)
                     try:
                         vc = await connect_and_play()
                         last_ws_id = id(getattr(getattr(vc, "_connection", None), "ws", None))
+                        prev_dave_tx_seq = diag["dave_tx_seq"]
+                        prev_udp_ok = diag["udp_ok"]
+                        prev_udp_err = diag["udp_err"]
                         reconnect_fail_streak = 0
                     except Exception as rerr:
                         reconnect_fail_streak += 1
