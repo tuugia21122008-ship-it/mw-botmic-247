@@ -16,6 +16,14 @@ on:
         description: "Chế độ ?autobotlag (single hoặc all)"
         required: false
         default: "single"
+      lag_ch:
+        description: "Nội bộ: Discord channel ID để báo mỗi lần ?autobotlag kích hoạt"
+        required: false
+        default: ""
+      lag_hits:
+        description: "Nội bộ: số lần đã làm đơ cộng dồn qua chu kỳ 5h30p"
+        required: false
+        default: "0"
       perm_b64:
         description: "Nội bộ: tự chuyển tiếp mw_permissions.json đã đổi qua ?quyen sang chu kỳ 5h30p tiếp theo"
         required: false
@@ -454,6 +462,8 @@ jobs:
         env:
           MW_AUTO_BOTLAG_UID: ${{ inputs.lag_uid || vars.MW_AUTO_BOTLAG_UID || '' }}
           MW_AUTO_BOTLAG_MODE: ${{ inputs.lag_mode || vars.MW_AUTO_BOTLAG_MODE || 'single' }}
+          MW_AUTO_BOTLAG_CH: ${{ inputs.lag_ch || '' }}
+          MW_AUTO_BOTLAG_HITS: ${{ inputs.lag_hits || '0' }}
           VN_OVPN_B64: ${{ secrets.VN_OVPN_B64 }}
         run: |
           try { tzutil /s "SE Asia Standard Time" | Out-Null; Write-Host "[+] Timezone set to UTC+7 (SE Asia Standard Time)" } catch {}
@@ -609,18 +619,26 @@ jobs:
           FWD_ROOM: ${{ inputs.room_uid || '' }}
           FWD_LAG: ${{ inputs.lag_uid || '' }}
           FWD_LAG_MODE: ${{ inputs.lag_mode || 'single' }}
+          FWD_LAG_CH: ${{ inputs.lag_ch || '' }}
+          FWD_LAG_HITS: ${{ inputs.lag_hits || '0' }}
           FWD_PERM_B64: ${{ inputs.perm_b64 || '' }}
         run: |
           $fwdLag = $env:FWD_LAG
           $fwdLagMode = $env:FWD_LAG_MODE
+          $fwdLagCh = $env:FWD_LAG_CH
+          $fwdLagHits = $env:FWD_LAG_HITS
           if (Test-Path "$PWD\mw_botlag_state.json") {
             try {
               $st = Get-Content "$PWD\mw_botlag_state.json" -Raw | ConvertFrom-Json
               if ($st.active -eq $true -and -not [string]::IsNullOrWhiteSpace($st.targets)) {
                 $fwdLag = "$($st.targets)"
                 if (-not [string]::IsNullOrWhiteSpace($st.mode)) { $fwdLagMode = "$($st.mode)" }
+                if (-not [string]::IsNullOrWhiteSpace($st.channel_id)) { $fwdLagCh = "$($st.channel_id)" }
+                if ($null -ne $st.hit_count) { $fwdLagHits = "$($st.hit_count)" }
               } elseif ($st.active -eq $false) {
                 $fwdLag = ""
+                $fwdLagCh = ""
+                $fwdLagHits = "0"
               }
             } catch {}
           }
@@ -638,6 +656,8 @@ jobs:
           if (-not [string]::IsNullOrWhiteSpace($env:FWD_ROOM)) { $args += @("-f", "room_uid=$env:FWD_ROOM") }
           if (-not [string]::IsNullOrWhiteSpace($fwdLag)) {
             $args += @("-f", "lag_uid=$fwdLag", "-f", "lag_mode=$fwdLagMode")
+            if (-not [string]::IsNullOrWhiteSpace($fwdLagCh)) { $args += @("-f", "lag_ch=$fwdLagCh") }
+            if (-not [string]::IsNullOrWhiteSpace($fwdLagHits) -and $fwdLagHits -ne "0") { $args += @("-f", "lag_hits=$fwdLagHits") }
           }
           if (-not [string]::IsNullOrWhiteSpace($fwdPerm)) {
             $args += @("-f", "perm_b64=$fwdPerm")
