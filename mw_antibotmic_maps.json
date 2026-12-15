@@ -1,5 +1,5 @@
 {
-  "auto_heal_mic": true,
+  "auto_heal_mic": false,
   "enabled": true,
   "include_cloud": true,
   "include_p2p": true,
