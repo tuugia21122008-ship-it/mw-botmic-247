@@ -1,0 +1,8 @@
+{
+  "auto_heal_mic": true,
+  "enabled": true,
+  "include_cloud": true,
+  "include_p2p": true,
+  "max_guards": 12,
+  "query_mode": "both"
+}

@@ -1,0 +1,10 @@
+{
+  "blacklist": [
+    1011335577
+  ],
+  "block_ghost": true,
+  "block_proxy_chat": false,
+  "block_proxy_leave": true,
+  "whitelist": [],
+  "whitelist_mode": false
+}

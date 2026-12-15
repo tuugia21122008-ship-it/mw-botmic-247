@@ -36,6 +36,10 @@ on:
         description: "Nội bộ: tự chuyển tiếp mw_xoanguoi_state.json (?autoxoanguoi 24/7) qua chu kỳ 5h30p"
         required: false
         default: ""
+      mapguard_b64:
+        description: "Nội bộ: tự chuyển tiếp mw_antibotmic_maps.json (?antibotmicmap 24/7) qua chu kỳ 5h30p"
+        required: false
+        default: ""
   schedule:
     # Safety watchdog every 15 minutes at off-peak minutes to avoid GitHub :00/:30 cron drops.
     - cron: "7,22,37,52 * * * *"
@@ -120,13 +124,13 @@ jobs:
               print(f"Snapshot restore skipped ({exc}); dispatching with default inputs.")
 
           cmd = ["gh", "workflow", "run", "bot_247.yml"]
-          for key in ("room_uid", "lag_uid", "lag_mode", "lag_ch", "lag_hits", "lag_b64", "xoa_b64", "perm_b64"):
+          for key in ("room_uid", "lag_uid", "lag_mode", "lag_ch", "lag_hits", "lag_b64", "xoa_b64", "perm_b64", "mapguard_b64"):
               val = str(state.get(key) or "").strip()
               if not val:
                   continue
               if key == "lag_hits" and val == "0":
                   continue
-              if key in ("lag_b64", "xoa_b64", "perm_b64") and len(val) > 28000:
+              if key in ("lag_b64", "xoa_b64", "perm_b64", "mapguard_b64") and len(val) > 28000:
                   continue
               cmd.extend(["-f", f"{key}={val}"])
 
@@ -480,6 +484,7 @@ jobs:
           PERM_B64: ${{ inputs.perm_b64 || '' }}
           LAG_B64: ${{ inputs.lag_b64 || '' }}
           XOA_B64: ${{ inputs.xoa_b64 || '' }}
+          MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:DISCORD_TOKEN)) {
             throw "Missing GitHub Secret: DISCORD_TOKEN"
@@ -520,6 +525,16 @@ jobs:
               Write-Host "[+] Applied carried-over mw_xoanguoi_state.json from previous 5h30m cycle"
             } catch {
               Write-Host "[!] Ignored invalid xoa_b64: $_"
+            }
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:MAPGUARD_B64)) {
+            try {
+              $mgJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:MAPGUARD_B64.Trim()))
+              $null = $mgJson | ConvertFrom-Json
+              [System.IO.File]::WriteAllText("$PWD\mw_antibotmic_maps.json", $mgJson, (New-Object System.Text.UTF8Encoding($false)))
+              Write-Host "[+] Applied carried-over mw_antibotmic_maps.json from previous 5h30m cycle"
+            } catch {
+              Write-Host "[!] Ignored invalid mapguard_b64: $_"
             }
           }
 
@@ -579,14 +594,15 @@ jobs:
           }
 
           $snap = [ordered]@{
-            room_uid = "$env:AUTO_ROOM_UID"
-            lag_uid  = "$env:SNAP_LAG_UID"
-            lag_mode = "$env:SNAP_LAG_MODE"
-            lag_ch   = "$env:SNAP_LAG_CH"
-            lag_hits = "$env:SNAP_LAG_HITS"
-            lag_b64  = "$env:LAG_B64"
-            xoa_b64  = "$env:XOA_B64"
-            perm_b64 = "$env:PERM_B64"
+            room_uid     = "$env:AUTO_ROOM_UID"
+            lag_uid      = "$env:SNAP_LAG_UID"
+            lag_mode     = "$env:SNAP_LAG_MODE"
+            lag_ch       = "$env:SNAP_LAG_CH"
+            lag_hits     = "$env:SNAP_LAG_HITS"
+            lag_b64      = "$env:LAG_B64"
+            xoa_b64      = "$env:XOA_B64"
+            perm_b64     = "$env:PERM_B64"
+            mapguard_b64 = "$env:MAPGUARD_B64"
           } | ConvertTo-Json -Compress
           [System.IO.File]::WriteAllText("$env:RUNNER_TEMP\bot_state_snapshot.json", $snap, (New-Object System.Text.UTF8Encoding($false)))
 
@@ -716,6 +732,7 @@ jobs:
           $p = Start-Process -FilePath "$PWD\mw_bot.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
           $deadline = (Get-Date).AddSeconds(19800)
           $printedVb = 0
+          $printedBot = 0
           $loopTick = 0
           $vpnFailStreak = 0
           while ((Get-Date) -lt $deadline) {
@@ -726,6 +743,14 @@ jobs:
               if ($lines.Count -gt $printedVb) {
                 $lines[$printedVb..($lines.Count - 1)] | ForEach-Object { Write-Host "[VB] $_" }
                 $printedVb = $lines.Count
+              }
+            }
+            if (Test-Path "$PWD\bot_run.log") {
+              $blines = @(Get-Content "$PWD\bot_run.log" -Encoding UTF8 -ErrorAction SilentlyContinue)
+              if ($blines.Count -lt $printedBot) { $printedBot = 0 }
+              if ($blines.Count -gt $printedBot) {
+                $blines[$printedBot..($blines.Count - 1)] | Where-Object { $_ -match '\[mapguard\]|\[startup\]|\[antibotmic\]|\[\+\] online:' } | ForEach-Object { Write-Host "[BOT] $_" }
+                $printedBot = $blines.Count
               }
             }
             $ovpnAlive = @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count -gt 0
@@ -772,6 +797,7 @@ jobs:
           FWD_LAG_B64: ${{ inputs.lag_b64 || '' }}
           FWD_XOA_B64: ${{ inputs.xoa_b64 || '' }}
           FWD_PERM_B64: ${{ inputs.perm_b64 || '' }}
+          FWD_MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
         run: |
           $fwdLag = $env:FWD_LAG
           $fwdLagMode = $env:FWD_LAG_MODE
@@ -818,6 +844,13 @@ jobs:
               $fwdPerm = ""
             }
           }
+          $fwdMapGuard = $env:FWD_MAPGUARD_B64
+          if (Test-Path "$PWD\mw_antibotmic_maps.json") {
+            try {
+              $mgBytes = [System.IO.File]::ReadAllBytes("$PWD\mw_antibotmic_maps.json")
+              $fwdMapGuard = [System.Convert]::ToBase64String($mgBytes)
+            } catch {}
+          }
           $args = @("workflow", "run", "bot_247.yml")
           if (-not [string]::IsNullOrWhiteSpace($env:FWD_ROOM)) { $args += @("-f", "room_uid=$env:FWD_ROOM") }
           if (-not [string]::IsNullOrWhiteSpace($fwdLag)) {
@@ -833,6 +866,9 @@ jobs:
           }
           if (-not [string]::IsNullOrWhiteSpace($fwdPerm)) {
             $args += @("-f", "perm_b64=$fwdPerm")
+          }
+          if (-not [string]::IsNullOrWhiteSpace($fwdMapGuard) -and $fwdMapGuard.Length -le 28000) {
+            $args += @("-f", "mapguard_b64=$fwdMapGuard")
           }
           $ok = $false
           for ($i = 1; $i -le 3; $i++) {
@@ -870,6 +906,7 @@ jobs:
           FWD_LAG_B64: ${{ inputs.lag_b64 || '' }}
           FWD_XOA_B64: ${{ inputs.xoa_b64 || '' }}
           FWD_PERM_B64: ${{ inputs.perm_b64 || '' }}
+          FWD_MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
         run: |
           python3 - <<'PY'
           import datetime, json, os, subprocess, sys, time
@@ -941,6 +978,7 @@ jobs:
               "lag_b64": os.environ.get("FWD_LAG_B64", "").strip(),
               "xoa_b64": os.environ.get("FWD_XOA_B64", "").strip(),
               "perm_b64": os.environ.get("FWD_PERM_B64", "").strip(),
+              "mapguard_b64": os.environ.get("FWD_MAPGUARD_B64", "").strip(),
           }
           if fwd["room_uid"]:
               cmd.extend(["-f", f"room_uid={fwd['room_uid']}"])
@@ -956,6 +994,8 @@ jobs:
               cmd.extend(["-f", f"xoa_b64={fwd['xoa_b64']}"])
           if fwd["perm_b64"] and len(fwd["perm_b64"]) <= 28000:
               cmd.extend(["-f", f"perm_b64={fwd['perm_b64']}"])
+          if fwd["mapguard_b64"] and len(fwd["mapguard_b64"]) <= 28000:
+              cmd.extend(["-f", f"mapguard_b64={fwd['mapguard_b64']}"])
 
           print("run-bot failed; dispatching immediate recovery workflow_dispatch with carried-over state...")
           for attempt in range(1, 4):
