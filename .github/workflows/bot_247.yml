@@ -37,8 +37,8 @@ on:
         required: false
         default: ""
   schedule:
-    # Safety watchdog every 30 minutes in case a self-chained run was skipped.
-    - cron: "*/30 * * * *"
+    # Safety watchdog every 15 minutes at off-peak minutes to avoid GitHub :00/:30 cron drops.
+    - cron: "7,22,37,52 * * * *"
 
 permissions:
   contents: read
@@ -57,15 +57,92 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          CUR_RUN_ID: ${{ github.run_id }}
         run: |
-          active=$(gh run list --workflow=bot_247.yml --limit 20 --json databaseId,status --jq '[.[] | select(.databaseId != ${{ github.run_id }} and (.status == "in_progress" or .status == "queued" or .status == "waiting" or .status == "requested" or .status == "pending"))] | length' 2>/dev/null || echo "0")
-          active=${active:-0}
-          if [ "$active" -gt 0 ]; then
-            echo "Bot 24/7 already has $active active/queued run(s); watchdog skipping without touching concurrency queue."
-            exit 0
-          fi
-          echo "No active/queued Bot 24/7 run found; dispatching recovery workflow_dispatch..."
-          gh workflow run bot_247.yml
+          python3 - <<'PY'
+          import io, json, os, subprocess, sys, time, urllib.request, zipfile
+
+          repo = os.environ["GH_REPO"]
+          cur_id = int(os.environ["CUR_RUN_ID"])
+
+          def run_cmd(cmd):
+              return subprocess.run(cmd, capture_output=True, text=True)
+
+          r = run_cmd([
+              "gh", "run", "list", "--workflow=bot_247.yml", "--limit", "20",
+              "--json", "databaseId,status,event"
+          ])
+          runs = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else []
+          active = 0
+          for run in runs:
+              rid = int(run.get("databaseId", 0))
+              if rid == cur_id or run.get("event") == "schedule":
+                  continue
+              st = run.get("status", "")
+              if st in ("queued", "waiting", "requested", "pending"):
+                  active += 1
+              elif st == "in_progress":
+                  jr = run_cmd([
+                      "gh", "api", f"repos/{repo}/actions/runs/{rid}/jobs",
+                      "--jq", '[.jobs[] | select(.name == "run-bot" and (.status == "in_progress" or .status == "queued"))] | length'
+                  ])
+                  cnt = int((jr.stdout or "0").strip() or "0") if jr.returncode == 0 else 1
+                  if cnt > 0:
+                      active += 1
+
+          if active > 0:
+              print(f"Bot 24/7 already has {active} active/queued run-bot job(s); watchdog skipping.")
+              sys.exit(0)
+
+          # Restore last saved non-secret inputs from latest bot-state-snapshot artifact if available
+          state = {}
+          try:
+              ar = run_cmd([
+                  "gh", "api", f"repos/{repo}/actions/artifacts?name=bot-state-snapshot&per_page=10",
+                  "--jq", '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[0].id // ""'
+              ])
+              art_id = (ar.stdout or "").strip()
+              if art_id.isdigit():
+                  req = urllib.request.Request(
+                      f"https://api.github.com/repos/{repo}/actions/artifacts/{art_id}/zip",
+                      headers={
+                          "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                          "Accept": "application/vnd.github+json",
+                          "X-GitHub-Api-Version": "2022-11-28",
+                      },
+                  )
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      raw_zip = resp.read()
+                  with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
+                      for name in zf.namelist():
+                          if name.endswith(".json"):
+                              state = json.loads(zf.read(name).decode("utf-8"))
+                              print(f"Restored snapshot from artifact {art_id}: keys={sorted(k for k, v in state.items() if v)}")
+                              break
+          except Exception as exc:
+              print(f"Snapshot restore skipped ({exc}); dispatching with default inputs.")
+
+          cmd = ["gh", "workflow", "run", "bot_247.yml"]
+          for key in ("room_uid", "lag_uid", "lag_mode", "lag_ch", "lag_hits", "lag_b64", "xoa_b64", "perm_b64"):
+              val = str(state.get(key) or "").strip()
+              if not val:
+                  continue
+              if key == "lag_hits" and val == "0":
+                  continue
+              if key in ("lag_b64", "xoa_b64", "perm_b64") and len(val) > 28000:
+                  continue
+              cmd.extend(["-f", f"{key}={val}"])
+
+          print("No active/queued Bot 24/7 run found; dispatching recovery workflow_dispatch...")
+          for attempt in range(1, 4):
+              res = run_cmd(cmd)
+              if res.returncode == 0:
+                  print(f"Dispatched recovery bot_247.yml successfully (attempt {attempt}/3).")
+                  sys.exit(0)
+              print(f"Dispatch attempt {attempt}/3 failed: {res.stderr.strip()}")
+              time.sleep(5)
+          sys.exit(1)
+          PY
 
   run-bot:
     if: github.event_name != 'schedule'
@@ -84,10 +161,20 @@ jobs:
         run: |
           $runsJson = gh run list --workflow=bot_247.yml --status=in_progress --limit 20 --json databaseId,event 2>$null
           $runs = if ($runsJson) { @($runsJson | ConvertFrom-Json) } else { @() }
-          $active = @($runs | Where-Object { $_.databaseId -ne ${{ github.run_id }} -and $_.event -ne 'schedule' }).Count
+          $active = 0
+          foreach ($r in $runs) {
+            if ($r.databaseId -eq ${{ github.run_id }} -or $r.event -eq 'schedule') { continue }
+            $jobCountRaw = gh api "repos/$env:GH_REPO/actions/runs/$($r.databaseId)/jobs" --jq '[.jobs[] | select(.name == "run-bot" and .status == "in_progress")] | length' 2>$null
+            $jobCount = 0
+            if ($LASTEXITCODE -eq 0 -and [int]::TryParse("$jobCountRaw".Trim(), [ref]$jobCount)) {
+              if ($jobCount -gt 0) { $active++ }
+            } else {
+              $active++
+            }
+          }
           if ($active -gt 0) {
             "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            Write-Host "Another Bot 24/7 run is already active; skipping."
+            Write-Host "Another Bot 24/7 run-bot job is already active; skipping."
           } else {
             "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
@@ -389,6 +476,10 @@ jobs:
           MW_POOL_KEY: ${{ secrets.MW_POOL_KEY }}
           MW_BOT_POOL_JSON: ${{ secrets.MW_BOT_POOL_JSON }}
           AUTO_ROOM_UID: ${{ inputs.room_uid || vars.MW_AUTO_BOTMIC_UID || '' }}
+          SNAP_LAG_UID: ${{ inputs.lag_uid || '' }}
+          SNAP_LAG_MODE: ${{ inputs.lag_mode || 'single' }}
+          SNAP_LAG_CH: ${{ inputs.lag_ch || '' }}
+          SNAP_LAG_HITS: ${{ inputs.lag_hits || '0' }}
           PERM_B64: ${{ inputs.perm_b64 || '' }}
           LAG_B64: ${{ inputs.lag_b64 || '' }}
           XOA_B64: ${{ inputs.xoa_b64 || '' }}
@@ -489,6 +580,29 @@ jobs:
             [System.IO.File]::WriteAllText("$PWD\mw_voice_state.json", $state, (New-Object System.Text.UTF8Encoding($false)))
             Write-Host "[+] Preloaded auto ?botmic room $uid (msg=$($sent.id))"
           }
+
+          $snap = [ordered]@{
+            room_uid = "$env:AUTO_ROOM_UID"
+            lag_uid  = "$env:SNAP_LAG_UID"
+            lag_mode = "$env:SNAP_LAG_MODE"
+            lag_ch   = "$env:SNAP_LAG_CH"
+            lag_hits = "$env:SNAP_LAG_HITS"
+            lag_b64  = "$env:LAG_B64"
+            xoa_b64  = "$env:XOA_B64"
+            perm_b64 = "$env:PERM_B64"
+          } | ConvertTo-Json -Compress
+          [System.IO.File]::WriteAllText("$env:RUNNER_TEMP\bot_state_snapshot.json", $snap, (New-Object System.Text.UTF8Encoding($false)))
+
+      - name: Persist startup state snapshot for watchdog recovery
+        if: steps.guard.outputs.skip != 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: bot-state-snapshot
+          path: ${{ runner.temp }}/bot_state_snapshot.json
+          retention-days: 3
+          if-no-files-found: ignore
+          overwrite: true
 
       - name: Run mw_bot.exe + Discord Voice Bridge (5h30m cycle)
         id: botrun
@@ -723,4 +837,136 @@ jobs:
           if (-not [string]::IsNullOrWhiteSpace($fwdPerm)) {
             $args += @("-f", "perm_b64=$fwdPerm")
           }
-          & gh @args
+          $ok = $false
+          for ($i = 1; $i -le 3; $i++) {
+            & gh @args
+            if ($LASTEXITCODE -eq 0) {
+              $ok = $true
+              break
+            }
+            Write-Host "[!] gh workflow run failed (attempt $i/3, exit=$LASTEXITCODE); retrying in 5s..."
+            Start-Sleep -Seconds 5
+          }
+          if (-not $ok) {
+            throw "Failed to self-trigger next bot_247.yml cycle after 3 attempts"
+          }
+
+  recovery:
+    needs: run-bot
+    if: always() && github.event_name != 'schedule' && needs.run-bot.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: mw-bot-mic-247-recovery
+      cancel-in-progress: false
+    steps:
+      - name: Auto-revive bot_247.yml after Windows runner failure or drop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          CUR_RUN_ID: ${{ github.run_id }}
+          FWD_ROOM: ${{ inputs.room_uid || '' }}
+          FWD_LAG: ${{ inputs.lag_uid || '' }}
+          FWD_LAG_MODE: ${{ inputs.lag_mode || 'single' }}
+          FWD_LAG_CH: ${{ inputs.lag_ch || '' }}
+          FWD_LAG_HITS: ${{ inputs.lag_hits || '0' }}
+          FWD_LAG_B64: ${{ inputs.lag_b64 || '' }}
+          FWD_XOA_B64: ${{ inputs.xoa_b64 || '' }}
+          FWD_PERM_B64: ${{ inputs.perm_b64 || '' }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, subprocess, sys, time
+
+          repo = os.environ["GH_REPO"]
+          cur_id = int(os.environ["CUR_RUN_ID"])
+
+          def run_cmd(cmd):
+              return subprocess.run(cmd, capture_output=True, text=True)
+
+          r = run_cmd([
+              "gh", "run", "list", "--workflow=bot_247.yml", "--limit", "20",
+              "--json", "databaseId,status,conclusion,event,createdAt"
+          ])
+          runs = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else []
+
+          active = 0
+          for run in runs:
+              rid = int(run.get("databaseId", 0))
+              if rid == cur_id or run.get("event") == "schedule":
+                  continue
+              st = run.get("status", "")
+              if st in ("queued", "waiting", "requested", "pending"):
+                  active += 1
+              elif st == "in_progress":
+                  jr = run_cmd([
+                      "gh", "api", f"repos/{repo}/actions/runs/{rid}/jobs",
+                      "--jq", '[.jobs[] | select(.name == "run-bot" and (.status == "in_progress" or .status == "queued"))] | length'
+                  ])
+                  cnt = int((jr.stdout or "0").strip() or "0") if jr.returncode == 0 else 1
+                  if cnt > 0:
+                      active += 1
+
+          if active > 0:
+              print(f"Another bot_247.yml run-bot job is already active/queued ({active}); skipping recovery dispatch.")
+              sys.exit(0)
+
+          # Anti-crash-loop protection: count recent non-schedule failures in last 20 minutes
+          now = datetime.datetime.now(datetime.timezone.utc)
+          recent_fails = 1
+          for run in runs:
+              rid = int(run.get("databaseId", 0))
+              if rid == cur_id or run.get("event") == "schedule":
+                  continue
+              if run.get("conclusion") != "failure":
+                  break
+              cts = run.get("createdAt", "")
+              try:
+                  dt = datetime.datetime.fromisoformat(cts.replace("Z", "+00:00"))
+                  if (now - dt).total_seconds() <= 1200:
+                      recent_fails += 1
+              except Exception:
+                  pass
+
+          if recent_fails >= 6:
+              print(f"Crash-loop guard triggered ({recent_fails} consecutive failures within 20m); halting immediate retry (cron watchdog will retry).")
+              sys.exit(0)
+          if recent_fails >= 3:
+              print(f"Backoff 60s after {recent_fails} rapid failures...")
+              time.sleep(60)
+
+          cmd = ["gh", "workflow", "run", "bot_247.yml"]
+          fwd = {
+              "room_uid": os.environ.get("FWD_ROOM", "").strip(),
+              "lag_uid": os.environ.get("FWD_LAG", "").strip(),
+              "lag_mode": os.environ.get("FWD_LAG_MODE", "single").strip(),
+              "lag_ch": os.environ.get("FWD_LAG_CH", "").strip(),
+              "lag_hits": os.environ.get("FWD_LAG_HITS", "0").strip(),
+              "lag_b64": os.environ.get("FWD_LAG_B64", "").strip(),
+              "xoa_b64": os.environ.get("FWD_XOA_B64", "").strip(),
+              "perm_b64": os.environ.get("FWD_PERM_B64", "").strip(),
+          }
+          if fwd["room_uid"]:
+              cmd.extend(["-f", f"room_uid={fwd['room_uid']}"])
+          if fwd["lag_uid"]:
+              cmd.extend(["-f", f"lag_uid={fwd['lag_uid']}", "-f", f"lag_mode={fwd['lag_mode'] or 'single'}"])
+              if fwd["lag_ch"]:
+                  cmd.extend(["-f", f"lag_ch={fwd['lag_ch']}"])
+              if fwd["lag_hits"] and fwd["lag_hits"] != "0":
+                  cmd.extend(["-f", f"lag_hits={fwd['lag_hits']}"])
+          if fwd["lag_b64"] and len(fwd["lag_b64"]) <= 28000:
+              cmd.extend(["-f", f"lag_b64={fwd['lag_b64']}"])
+          if fwd["xoa_b64"] and len(fwd["xoa_b64"]) <= 28000:
+              cmd.extend(["-f", f"xoa_b64={fwd['xoa_b64']}"])
+          if fwd["perm_b64"] and len(fwd["perm_b64"]) <= 28000:
+              cmd.extend(["-f", f"perm_b64={fwd['perm_b64']}"])
+
+          print("run-bot failed; dispatching immediate recovery workflow_dispatch with carried-over state...")
+          for attempt in range(1, 4):
+              res = run_cmd(cmd)
+              if res.returncode == 0:
+                  print(f"Dispatched recovery bot_247.yml successfully (attempt {attempt}/3).")
+                  sys.exit(0)
+              print(f"Recovery dispatch attempt {attempt}/3 failed: {res.stderr.strip()}")
+              time.sleep(5)
+          sys.exit(1)
+          PY

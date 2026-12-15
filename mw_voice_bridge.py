@@ -188,6 +188,12 @@ class WasapiLoopbackSource(discord.AudioSource):
                         break
                     except Exception as oerr:
                         last_open_err = oerr
+                        if self._stream is not None:
+                            try:
+                                self._stream.close()
+                            except Exception:
+                                pass
+                            self._stream = None
                 if opened:
                     break
             if opened:
@@ -309,6 +315,7 @@ class DiscordToYouMeReceiver:
         self._out_lock = threading.Lock()
         self._listener_attached = False
         self._ws_hooked = False
+        self._next_retry_at = 0.0
         self._attach_hooks()
 
     def _attach_hooks(self) -> None:
@@ -405,6 +412,18 @@ class DiscordToYouMeReceiver:
             self._pa = None
         except Exception as exc:
             log(f"[talk_rx] Output stream open error: {exc}")
+            try:
+                if self._out_stream is not None:
+                    self._out_stream.close()
+            except Exception:
+                pass
+            self._out_stream = None
+            try:
+                if self._pa is not None:
+                    self._pa.terminate()
+            except Exception:
+                pass
+            self._pa = None
         return False
 
     def _close_output_stream(self) -> None:
@@ -439,12 +458,23 @@ class DiscordToYouMeReceiver:
         except Exception:
             pass
         if want_active != self._active or want_uid != self._allowed_uid:
-            self._active = want_active
+            uid_changed = (want_uid != self._allowed_uid)
             self._allowed_uid = want_uid
             if want_active:
-                self._ensure_output_stream()
-                log(f"[talk_rx] Enabled Discord->YouMe mic relay (allowed_uid={want_uid})")
+                now = time.monotonic()
+                if not self._active and not uid_changed and now < self._next_retry_at:
+                    return
+                if self._ensure_output_stream():
+                    self._active = True
+                    self._next_retry_at = 0.0
+                    log(f"[talk_rx] Enabled Discord->YouMe mic relay (allowed_uid={want_uid})")
+                else:
+                    self._active = False
+                    self._next_retry_at = now + 15.0
+                    log(f"[talk_rx] Failed to open output stream for Discord->YouMe mic relay (allowed_uid={want_uid}); retry in 15s")
             else:
+                self._active = False
+                self._next_retry_at = 0.0
                 self._close_output_stream()
                 log("[talk_rx] Disabled Discord->YouMe mic relay")
 
@@ -710,7 +740,7 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
             prev_dave_epoch = None
             prev_dave_tx_seq = diag["dave_tx_seq"]
             prev_listeners: set[int] = set()
-            prev_voice_pids = get_mw_voice_pids()
+            prev_voice_pids = await asyncio.to_thread(get_mw_voice_pids)
             silent_ticks = 0
             last_audio_frames_seen = source._non_silent_frames if source is not None else 0
             last_speak_audio_frames = last_audio_frames_seen
@@ -759,7 +789,7 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     if uid != my_id and not getattr(vst, "deaf", False) and not getattr(vst, "self_deaf", False)
                 ]
 
-                cur_voice_pids = get_mw_voice_pids()
+                cur_voice_pids = await asyncio.to_thread(get_mw_voice_pids)
                 voice_pid_rotated = (
                     cur_voice_pids is not None
                     and prev_voice_pids is not None
@@ -831,34 +861,50 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                         if need_reopen_audio:
                             log(f"[!] Audio stalled ({reopen_reason}) -> swapping fresh loopback source")
                             old_source = source
-                            new_source = WasapiLoopbackSource()
-                            swapped = False
-                            if vc.is_playing():
-                                try:
-                                    vc.source = new_source
-                                    source = new_source
-                                    swapped = True
-                                except Exception as swap_err:
-                                    log(f"[!] vc.source hot-swap failed ({swap_err}), falling back to stop+play")
-                            if not swapped:
-                                old_player = getattr(vc, "_player", None)
-                                try:
-                                    vc.stop()
-                                except Exception:
-                                    pass
-                                if old_player is not None and old_player.is_alive():
-                                    old_player.join(timeout=0.5)
-                                source = new_source
-                                vc.play(source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
+                            new_source = None
                             try:
-                                old_source.cleanup()
-                            except Exception:
-                                pass
-                            frames_stalled_streak = 0
-                            cb_stalled_streak = 0
-                            last_frames_emitted = source._frames_emitted
-                            last_cb_count = source._cb_count
-                            await reassert_speaking(vc, "audio_reopened", toggle=True)
+                                new_source = WasapiLoopbackSource()
+                            except Exception as reopen_err:
+                                log(f"[!] Failed to reopen WASAPI loopback source: {reopen_err}")
+                                frames_stalled_streak = 0
+                                cb_stalled_streak = 0
+                            if new_source is not None:
+                                swapped = False
+                                if vc.is_playing():
+                                    try:
+                                        vc.source = new_source
+                                        source = new_source
+                                        swapped = True
+                                    except Exception as swap_err:
+                                        log(f"[!] vc.source hot-swap failed ({swap_err}), falling back to stop+play")
+                                if not swapped:
+                                    old_player = getattr(vc, "_player", None)
+                                    try:
+                                        vc.stop()
+                                    except Exception:
+                                        pass
+                                    if old_player is not None and old_player.is_alive():
+                                        old_player.join(timeout=0.5)
+                                    try:
+                                        vc.play(new_source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
+                                        source = new_source
+                                        swapped = True
+                                    except Exception as play_err:
+                                        log(f"[!] Failed to play reopened WASAPI source: {play_err}")
+                                        try:
+                                            new_source.cleanup()
+                                        except Exception:
+                                            pass
+                                if swapped:
+                                    try:
+                                        old_source.cleanup()
+                                    except Exception:
+                                        pass
+                                    frames_stalled_streak = 0
+                                    cb_stalled_streak = 0
+                                    last_frames_emitted = source._frames_emitted
+                                    last_cb_count = source._cb_count
+                                    await reassert_speaking(vc, "audio_reopened", toggle=True)
 
                     # Re-assert OP 5 SPEAKING on DAVE transitions, new listeners, wake-from-silence, and periodic keepalive.
                     cur_listeners_set = set(other_voice_ids)
@@ -1110,7 +1156,7 @@ def main() -> int:
 
     token = os.environ.get("DISCORD_TOKEN", "").strip()
     if not token and os.path.exists(args.token_file):
-        with open(args.token_file, "r", encoding="utf-8") as f:
+        with open(args.token_file, "r", encoding="utf-8-sig") as f:
             token = f.read().strip()
     if not token:
         log("[!] Missing DISCORD_TOKEN / token.txt")

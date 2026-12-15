@@ -1,3 +1,2 @@
-# Anti-Botmic Whitelist (hot-reloaded every 15s, no rebuild needed)
-# Exact UID per line (all 20,000+ UIDs in mw_bot_pool.json and mw_ghost_pool.json are already auto-whitelisted).
-1338869412
+# Anti-Botmic Whitelist (hot-reloaded every 2s, strict zero-trust mode)
+# Only exact UIDs or start-end ranges listed here (plus live local music/bot UIDs) bypass the YouMe guard.

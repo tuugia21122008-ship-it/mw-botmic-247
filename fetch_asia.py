@@ -59,13 +59,17 @@ def _extract_remote_port(cfg: str) -> int:
     return int(m.group(1)) if m else 0
 
 def main() -> int:
+    if len(sys.argv) < 2 or not sys.argv[1].strip():
+        print("usage: fetch_asia.py <out_dir>", file=sys.stderr)
+        return 2
     out_dir = sys.argv[1]
     os.makedirs(out_dir, exist_ok=True)
     raw = ""
     for url in URLS:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            raw = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="ignore")
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                raw = resp.read().decode("utf-8", errors="ignore")
             if len(raw) > 1000:
                 break
         except Exception as exc:
@@ -81,6 +85,7 @@ def main() -> int:
     exclude_ips = {
         x.strip() for x in os.environ.get("OVPN_EXCLUDE_IPS", "").split(",") if x.strip()
     }
+    ipv4_re = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
     for line in raw.splitlines():
         if not line or line.startswith("*") or line.startswith("#") or "," not in line:
             continue
@@ -88,6 +93,8 @@ def main() -> int:
         if len(cols) < 15:
             continue
         ip = cols[1].strip()
+        if not ipv4_re.match(ip):
+            continue
         # Skip University of Tsukuba academic cluster (219.100.37.x) which firewalls high UDP game ports
         if ip.startswith("219.100.37.") or ip in exclude_ips:
             continue

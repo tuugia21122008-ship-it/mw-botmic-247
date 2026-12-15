@@ -17,8 +17,8 @@ on:
           - single
           - all
   schedule:
-    # Safety watchdog every 30 minutes in case a self-chained run was skipped.
-    - cron: "*/30 * * * *"
+    # Safety watchdog every 30 minutes at off-peak minutes to avoid GitHub :00/:30 cron drops.
+    - cron: "11,41 * * * *"
 
 permissions:
   contents: read
@@ -37,6 +37,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          CUR_RUN_ID: ${{ github.run_id }}
           TARGET_UID: ${{ vars.MW_AUTO_BOTLAG_UID || '' }}
           LAG_MODE: ${{ vars.MW_AUTO_BOTLAG_MODE || 'single' }}
         run: |
@@ -44,7 +45,7 @@ jobs:
             echo "No vars.MW_AUTO_BOTLAG_UID configured; watchdog skipping."
             exit 0
           fi
-          active=$(gh run list --workflow=botlag_247.yml --limit 20 --json databaseId,status --jq '[.[] | select(.databaseId != ${{ github.run_id }} and (.status == "in_progress" or .status == "queued" or .status == "waiting" or .status == "requested" or .status == "pending"))] | length' 2>/dev/null || echo "0")
+          active=$(gh run list --workflow=botlag_247.yml --limit 20 --json databaseId,status,event --jq '[.[] | select(.databaseId != ${{ github.run_id }} and .event != "schedule" and (.status == "in_progress" or .status == "queued" or .status == "waiting" or .status == "requested" or .status == "pending"))] | length' 2>/dev/null || echo "0")
           active=${active:-0}
           if [ "$active" -gt 0 ]; then
             echo "Auto BotLag 24/7 already has $active active/queued run(s); watchdog skipping."
@@ -76,10 +77,20 @@ jobs:
           }
           $runsJson = gh run list --workflow=botlag_247.yml --status=in_progress --limit 20 --json databaseId,event 2>$null
           $runs = if ($runsJson) { @($runsJson | ConvertFrom-Json) } else { @() }
-          $active = @($runs | Where-Object { $_.databaseId -ne ${{ github.run_id }} -and $_.event -ne 'schedule' }).Count
+          $active = 0
+          foreach ($r in $runs) {
+            if ($r.databaseId -eq ${{ github.run_id }} -or $r.event -eq 'schedule') { continue }
+            $jobCountRaw = gh api "repos/$env:GH_REPO/actions/runs/$($r.databaseId)/jobs" --jq '[.jobs[] | select(.name == "run-botlag" and .status == "in_progress")] | length' 2>$null
+            $jobCount = 0
+            if ($LASTEXITCODE -eq 0 -and [int]::TryParse("$jobCountRaw".Trim(), [ref]$jobCount)) {
+              if ($jobCount -gt 0) { $active++ }
+            } else {
+              $active++
+            }
+          }
           if ($active -gt 0) {
             "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            Write-Host "Another Auto BotLag 24/7 run is already active; skipping."
+            Write-Host "Another Auto BotLag 24/7 run-botlag job is already active; skipping."
           } else {
             "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
@@ -378,8 +389,94 @@ jobs:
           FWD_UID: ${{ inputs.target_uid || '' }}
           FWD_MODE: ${{ inputs.lag_mode || 'single' }}
         run: |
+          $args = @("workflow", "run", "botlag_247.yml", "-f", "lag_mode=$env:FWD_MODE")
           if (-not [string]::IsNullOrWhiteSpace($env:FWD_UID)) {
-            gh workflow run botlag_247.yml -f "target_uid=$env:FWD_UID" -f "lag_mode=$env:FWD_MODE"
-          } else {
-            gh workflow run botlag_247.yml -f "lag_mode=$env:FWD_MODE"
+            $args += @("-f", "target_uid=$env:FWD_UID")
           }
+          $ok = $false
+          for ($i = 1; $i -le 3; $i++) {
+            & gh @args
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Start-Sleep -Seconds 5
+          }
+          if (-not $ok) { throw "Failed to self-trigger botlag_247.yml after 3 attempts" }
+
+  recovery:
+    needs: run-botlag
+    if: always() && github.event_name != 'schedule' && needs.run-botlag.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: mw-botlag-247-recovery
+      cancel-in-progress: false
+    steps:
+      - name: Auto-revive botlag_247.yml after Windows runner failure or drop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          CUR_RUN_ID: ${{ github.run_id }}
+          FWD_UID: ${{ inputs.target_uid || '' }}
+          FWD_MODE: ${{ inputs.lag_mode || 'single' }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, subprocess, sys, time
+
+          repo = os.environ["GH_REPO"]
+          cur_id = int(os.environ["CUR_RUN_ID"])
+
+          def run_cmd(cmd):
+              return subprocess.run(cmd, capture_output=True, text=True)
+
+          r = run_cmd([
+              "gh", "run", "list", "--workflow=botlag_247.yml", "--limit", "20",
+              "--json", "databaseId,status,conclusion,event,createdAt"
+          ])
+          runs = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else []
+          active = 0
+          for run in runs:
+              rid = int(run.get("databaseId", 0))
+              if rid == cur_id or run.get("event") == "schedule":
+                  continue
+              st = run.get("status", "")
+              if st in ("queued", "waiting", "requested", "pending"):
+                  active += 1
+              elif st == "in_progress":
+                  jr = run_cmd([
+                      "gh", "api", f"repos/{repo}/actions/runs/{rid}/jobs",
+                      "--jq", '[.jobs[] | select(.name == "run-botlag" and (.status == "in_progress" or .status == "queued"))] | length'
+                  ])
+                  cnt = int((jr.stdout or "0").strip() or "0") if jr.returncode == 0 else 1
+                  if cnt > 0:
+                      active += 1
+          if active > 0:
+              sys.exit(0)
+
+          now = datetime.datetime.now(datetime.timezone.utc)
+          recent_fails = 1
+          for run in runs:
+              rid = int(run.get("databaseId", 0))
+              if rid == cur_id or run.get("event") == "schedule":
+                  continue
+              if run.get("conclusion") != "failure":
+                  break
+              try:
+                  dt = datetime.datetime.fromisoformat(run.get("createdAt", "").replace("Z", "+00:00"))
+                  if (now - dt).total_seconds() <= 1200:
+                      recent_fails += 1
+              except Exception:
+                  pass
+          if recent_fails >= 6:
+              sys.exit(0)
+          if recent_fails >= 3:
+              time.sleep(60)
+
+          cmd = ["gh", "workflow", "run", "botlag_247.yml", "-f", f"lag_mode={os.environ.get('FWD_MODE', 'single') or 'single'}"]
+          uid = os.environ.get("FWD_UID", "").strip()
+          if uid:
+              cmd.extend(["-f", f"target_uid={uid}"])
+          for attempt in range(1, 4):
+              if run_cmd(cmd).returncode == 0:
+                  sys.exit(0)
+              time.sleep(5)
+          sys.exit(1)
+          PY

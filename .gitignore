@@ -11,3 +11,5 @@ mw_voice_state.json
 *.log
 *.stop
 *.pid
+__pycache__/
+*.pyc
