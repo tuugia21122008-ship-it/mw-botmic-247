@@ -3,6 +3,6 @@
   "enabled": true,
   "include_cloud": true,
   "include_p2p": true,
-  "max_guards": 12,
+  "max_guards": 0,
   "query_mode": "both"
 }
