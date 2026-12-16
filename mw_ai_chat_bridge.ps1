@@ -1578,9 +1578,8 @@ public static class MwHeadlessAiFollower {
             CreateNoWindow = true,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
+            RedirectStandardError = false,
+            StandardOutputEncoding = Encoding.UTF8
         };
         Process p = new Process { StartInfo = psi };
         if (!p.Start()) {
@@ -1620,7 +1619,7 @@ public static class MwHeadlessAiFollower {
                         evDone.Set();
                     } else if (line.StartsWith("CHAT ")) {
                         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                        if (ReadyFlag && (nowMs - ReadyAtUtcMs) >= 1500) {
+                        if (ReadyFlag && (nowMs - ReadyAtUtcMs) >= 2500) {
                             ChatQ.Enqueue(line.Substring(5).Trim());
                         }
                     } else if (line.StartsWith("STATUS ")) {
@@ -1723,13 +1722,21 @@ function Resolve-HeadlessUidInfo([string]$uid, [bool]$force = $false) {
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
+        $psi.RedirectStandardError = $false
         $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
         $pr = [System.Diagnostics.Process]::Start($psi)
         if (-not $pr) { return $null }
-        $outTxt = $pr.StandardOutput.ReadToEnd()
-        $null = $pr.WaitForExit(4500)
-        if (-not $pr.HasExited) { try { $pr.Kill() } catch {} }
+        $outTask = $pr.StandardOutput.ReadToEndAsync()
+        $exitedOk = $pr.WaitForExit(4500)
+        if (-not $exitedOk) {
+            try { if (-not $pr.HasExited) { $pr.Kill() } } catch {}
+            $pr.Dispose()
+            return $null
+        }
+        $outTxt = ""
+        try {
+            if ($outTask.Wait(1000)) { $outTxt = $outTask.Result }
+        } catch {}
         $pr.Dispose()
         if (-not $outTxt) { return $null }
         # Strip any diagnostic prefix lines (e.g. "[*] dung session cache...") before JSON array
@@ -1799,7 +1806,8 @@ $script:LastHeadlessRosterSyncUtc = [DateTime]::MinValue
 function Sync-HeadlessRoomRoster([bool]$force = $false) {
     if (-not $script:HeadlessAiActive -or (-not [MwHeadlessAiFollower]::IsAlive())) { return }
     $nowR = [DateTime]::UtcNow
-    if ((-not $force) -and $script:LastHeadlessRosterSyncUtc -ne [DateTime]::MinValue -and (($nowR - $script:LastHeadlessRosterSyncUtc).TotalSeconds -lt 25.0)) { return }
+    $syncMinSec = if ($AutoKickSet -and $AutoKickSet.Count -gt 0) { 8.0 } else { 25.0 }
+    if ((-not $force) -and $script:LastHeadlessRosterSyncUtc -ne [DateTime]::MinValue -and (($nowR - $script:LastHeadlessRosterSyncUtc).TotalSeconds -lt $syncMinSec)) { return }
     $script:LastHeadlessRosterSyncUtc = $nowR
     $ownUid = [MwHeadlessAiFollower]::GetOwner()
     if (-not $ownUid -or $ownUid -notmatch '^\d{5,}$') { return }
@@ -7264,6 +7272,22 @@ function Get-Md5HexLower([string]$s) {
 
 function Get-LocalLiveVoiceInfo {
     $info = @{ hostUin = ""; channelId = ""; players = (New-Object System.Collections.Generic.List[string]) }
+    if ($script:HeadlessAiActive) {
+        $hOwn = if ([MwHeadlessAiFollower]::IsAlive()) { [MwHeadlessAiFollower]::GetOwner() } else { "" }
+        if (-not $hOwn -and $script:HeadlessRoomOwner -match '^\d{5,}$') { $hOwn = $script:HeadlessRoomOwner }
+        if (-not $hOwn -and $script:RoomOwner -match '^\d{5,}$') { $hOwn = $script:RoomOwner }
+        if ($hOwn -match '^\d{5,}$') { $info.hostUin = Normalize-MwUid $hOwn }
+        $hCh = if ([MwHeadlessAiFollower]::IsAlive()) { [MwHeadlessAiFollower]::GetYouMeChannel() } else { "" }
+        if (-not $hCh -and $info.hostUin) { $hCh = "$($info.hostUin)_229546948ed9bc3008943cfed67b91e7" }
+        if ($hCh) { $info.channelId = $hCh }
+        if ($script:HeadlessRoomPlayers -and $script:HeadlessRoomPlayers.Count -gt 0) {
+            foreach ($hp in $script:HeadlessRoomPlayers.Keys) {
+                $nu = Normalize-MwUid ([string]$hp)
+                if ($nu -match '^\d{5,10}$' -and (-not $info.players.Contains($nu))) { $info.players.Add($nu) }
+            }
+        }
+        return $info
+    }
     try {
         $lrp = Invoke-IpcEval "if ClientCurGame and ClientCurGame.isInGame and ClientCurGame:isInGame() then local cid = (YouMeVoiceMgr and YouMeVoiceMgr.getChanelID and YouMeVoiceMgr:getChanelID()) or ''; local hu = (ClientCurGame.getHostUin and ClientCurGame:getHostUin()) or 0; local out = tostring(hu)..'|'..tostring(cid); local n=(ClientCurGame.getNumPlayerBriefInfo and ClientCurGame:getNumPlayerBriefInfo()) or 0; for i=0,n-1 do local p=ClientCurGame:getPlayerBriefInfo(i); if p and p.uin then out=out..'|'..tostring(p.uin) end end; return out end; return ''"
         if ($lrp -and $lrp.ok -and $lrp.result) {
@@ -7358,7 +7382,7 @@ function Start-AiBotmic([string]$rawTarget, [string]$rawSpoof = "", [bool]$isDe 
     } catch {}
 
     $roomKey = $roomOwner
-    if ($rid -match '^(\d+)_(\d+)$') {
+    if ($rid -match '^(\d+)_(.+)$') {
         $roomKey = Get-Md5HexLower $rid
     } elseif ($rid) {
         $roomKey = $rid
@@ -7456,6 +7480,7 @@ function Start-AiBotmic([string]$rawTarget, [string]$rawSpoof = "", [bool]$isDe 
     if (-not $inLocal) {
         $localRoomChan = Get-CurrentYouMeChannel
         if (-not $localRoomChan -and $live.channelId -like '*_229546948ed9bc3008943cfed67b91e7') { $localRoomChan = $live.channelId }
+        if ($localRoomChan -and ($localRoomChan -ieq $channelId)) { $localRoomChan = "" }
     }
     $relayUin = if ($localRoomChan) { Get-MwSignedVoiceUin $localRoomChan "ai_relay" 1 } else { Get-MwSignedVoiceUin $channelId "ai_relay" 1 }
     $useVol = [Math]::Max(0, [Math]::Min(200, [int]$script:AiBotmicVol))
@@ -9027,7 +9052,7 @@ function Start-AiBotchat([string]$rawTarget, [string]$rawSpoof = "", [bool]$isDe
                 $roomKey = if ($rid -match '^(\d+)_(.+)$') { Get-Md5HexLower $rid } elseif ($rid) { $rid } else { $roomOwner }
                 $cid = if ($inLocal -and $live.channelId -like '*_229546948ed9bc3008943cfed67b91e7') { $live.channelId } else { "${roomKey}_229546948ed9bc3008943cfed67b91e7" }
                 $rndScan = Get-MwSignedVoiceUin $cid "ai_scan" (Get-Random -Minimum 0 -Maximum 8)
-                $scanOut = [MwAiVoiceRunner]::ScanChannel($vExe, $cid, $rndScan, 1, 2200)
+                $scanOut = [MwAiVoiceRunner]::ScanChannel($vExe, $cid, $rndScan, 1, 7000)
                 if ($scanOut) {
                     foreach ($m in [regex]::Matches($scanOut, '"uid"\s*:\s*"(\d{5,10})"')) {
                         $cu = Normalize-MwUid $m.Groups[1].Value
@@ -12389,7 +12414,8 @@ while ($true) {
     try {
     $tickCount++
     if (($tickCount % 6) -eq 1) { Test-ParentGoneAndShutdown }
-    if ((-not $script:AiWatchRestored) -and $tickCount -ge 2) {
+    $hasAnyRoomCtx = ($script:HeadlessAiActive -and [MwHeadlessAiFollower]::IsAlive()) -or ((-not $HeadlessOnly) -and $script:LocalIpcInitialized -and $script:RoomOwner -match '^\d{5,}$')
+    if ((-not $script:AiWatchRestored) -and $tickCount -ge 2 -and ($hasAnyRoomCtx -or (-not ($script:AiActiveWatch -or $script:AiActiveMicBridge)))) {
         $script:AiWatchRestored = $true
         $nowEp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         $rolesFileAge = 999999
@@ -12542,7 +12568,7 @@ while ($true) {
             }
         }
     }
-    if (($script:MicLockAll -or ($script:MicTargets -and $script:MicTargets.Count -gt 0)) -and ($tickCount % 15 -eq 0)) {
+    if ((-not $script:HeadlessAiActive) -and ($script:MicLockAll -or ($script:MicTargets -and $script:MicTargets.Count -gt 0)) -and ($tickCount % 15 -eq 0)) {
         if ($script:MicLockAll) {
             $rkM = Invoke-IpcEval $GetRosterLua
             if ($rkM -and $rkM.ok -and $rkM.result) {
@@ -12576,8 +12602,10 @@ while ($true) {
                     if ($script:HeadlessRoomPlayers.ContainsKey($eu) -and (-not (Test-IsOwnerUin $eu))) {
                         if (-not $AutoKickLast.ContainsKey($eu) -or ($nowAk - $AutoKickLast[$eu]).TotalSeconds -ge 6.0) {
                             $AutoKickLast[$eu] = $nowAk
-                            $null = Invoke-MwSendMode "kick" $eu
-                            Write-BridgeLog "[AUTOKICK-HEADLESS] kicked $eu ($($script:HeadlessRoomPlayers[$eu]))"
+                            $euNick = [string]$script:HeadlessRoomPlayers[$eu]
+                            $akRes = Invoke-MwSendMode "kick" $eu
+                            if ($akRes -like "OK_*") { $script:HeadlessRoomPlayers.Remove($eu) }
+                            Write-BridgeLog "[AUTOKICK-HEADLESS] kicked $eu ($euNick) -> $akRes"
                         }
                     }
                 }
@@ -13044,7 +13072,7 @@ while ($true) {
                     }
                 } elseif ($qNorm -match '^\??(?:them|add)\s*\??(?:noi\s*(?:2\s*)?mic|noimic|micbridge)\s+(.+)$' -or $qNorm -match '^\??(?:noi\s*(?:2\s*)?mic|noimic|micbridge)\s+(?:them|add)\s+(.+)$' -or $qNorm -match '^\??noi\s+(?:them|add)\s+mic\s+(.+)$') {
                     $plan = @{ action = "mic_bridge_start"; target = "0"; arg = $Matches[1].Trim(); arg2 = "add"; reply = "" }
-                } elseif ($qNorm -match '^\??(?:(?:bat|mo|lam(?:\s+cai)?|chay)\s+)?\??(?:noi\s*(?:ca\s*2|ca\s*hai|full|ca\s*mic\s*(?:ca|va|voi|\+)\s*chat|ca\s*chat\s*(?:ca|va|voi|\+)\s*mic|mic\s*(?:va|voi|\+|ca)\s*chat|chat\s*(?:va|voi|\+|ca)\s*mic|2\s*ben\s*full))(?:\s+(.+))?$') {
+                } elseif ($qNorm -match '^\??(?:(?:bat|mo|lam(?:\s+cai)?|chay)\s+)?\??(?:noi\s*(?:ca\s*2|ca\s*hai|full|ca\s*mic\s*(?:(?:ca|va|voi|\+|&)\s*)?chat|ca\s*chat\s*(?:(?:ca|va|voi|\+|&)\s*)?mic|mic\s*(?:(?:va|voi|\+|ca|&)\s*)?chat|chat\s*(?:(?:va|voi|\+|ca|&)\s*)?mic|2\s*ben\s*full)|noichatmic|noimicchat)(?:\s+(.+))?$') {
                     $mcRaw = if ($Matches[1]) { $Matches[1].Trim() } else { "" }
                     $plan = @{ action = "mic_chat_bridge_start"; target = "0"; arg = $mcRaw; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^\??(?:(?:bat|mo|lam(?:\s+cai)?|chay)\s+)?\??(?:noi\s*(?:2\s*(?:ben\s*|chieu\s*)?)?mic|mic\s*2\s*chieu|cau\s*mic|ghep\s*mic|noi\s*thoai|noimic|micbridge)(?:\s+(.+))?$') {
@@ -13190,12 +13218,16 @@ while ($true) {
                         if ($ansField) { $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = $ansField } }
                     }
                 } elseif ($qNorm -match '^(?:ai\s*(?:dang\s*)?bi\s*khoa\s*(?:mom|chat)|ds\s*khoa\s*(?:mom|chat))$') {
-                    $mUids = Get-MutedChatUids
-                    if ($mUids.Count -eq 0) {
-                        $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Hiện không có ai bị khóa mõm." }
+                    if ($script:HeadlessAiActive) {
+                        $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Chế độ điện thoại/Headless không chạy khóa mõm Lua (chỉ có trên MiniGameApp PC)." }
                     } else {
-                        $mNames = @($mUids | ForEach-Object { if ($RecentPlayers.ContainsKey($_)) { "$($RecentPlayers[$_])($_)" } else { $_ } })
-                        $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Đang bị khóa mõm ($($mUids.Count)): " + ($mNames -join ", ") }
+                        $mUids = Get-MutedChatUids
+                        if ($mUids.Count -eq 0) {
+                            $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Hiện không có ai bị khóa mõm." }
+                        } else {
+                            $mNames = @($mUids | ForEach-Object { if ($RecentPlayers.ContainsKey($_)) { "$($RecentPlayers[$_])($_)" } else { $_ } })
+                            $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Đang bị khóa mõm ($($mUids.Count)): " + ($mNames -join ", ") }
+                        }
                     }
                 } elseif ($qLow -match '^(?:trong ph[oò]ng c[oó] ai|players|list)$') {
                     $plan = @{ action = "players"; target = "0"; arg = ""; arg2 = ""; reply = "" }
@@ -13384,9 +13416,13 @@ while ($true) {
                         $tU = Resolve-TargetUid $Matches[1].Trim() $roster $RecentPlayers
                         if ($tU -and (-not (Test-IsOwnerUin $tU))) { $plan = @{ action = "mute_chat"; target = $tU; arg = ""; arg2 = ""; reply = "Đã khóa mõm $($Matches[1].Trim())." } }
                     } elseif ($qNorm -match '^(?:mo\s*khoa\s*mom|mo\s*mom|tha\s*mom|mo\s*chat|unmute\s*chat)(?:\s+(.+))?$') {
-                        $rawU = if ($Matches[1]) { $Matches[1].Trim() } else { "" }
-                        $tU = if ($rawU -match '^(?:all|tat\s*ca|het|ca\s*phong)$') { "all" } elseif ($rawU) { Resolve-TargetUid $rawU $roster $RecentPlayers } elseif ($script:LastMutedUid) { $script:LastMutedUid } else { $ml = Get-MutedChatUids; if ($ml.Count -gt 0) { $ml[$ml.Count - 1] } else { "" } }
-                        if ($tU -and (-not (Test-IsOwnerUin $tU))) { $plan = @{ action = "unmute_chat"; target = $tU; arg = ""; arg2 = ""; reply = "Đã mở khóa mõm." } }
+                        if ($script:HeadlessAiActive) {
+                            $plan = @{ action = "unmute_chat"; target = "0"; arg = ""; arg2 = ""; reply = "" }
+                        } else {
+                            $rawU = if ($Matches[1]) { $Matches[1].Trim() } else { "" }
+                            $tU = if ($rawU -match '^(?:all|tat\s*ca|het|ca\s*phong)$') { "all" } elseif ($rawU) { Resolve-TargetUid $rawU $roster $RecentPlayers } elseif ($script:LastMutedUid) { $script:LastMutedUid } else { $ml = Get-MutedChatUids; if ($ml.Count -gt 0) { $ml[$ml.Count - 1] } else { "" } }
+                            if ($tU -and (-not (Test-IsOwnerUin $tU))) { $plan = @{ action = "unmute_chat"; target = $tU; arg = ""; arg2 = ""; reply = "Đã mở khóa mõm." } }
+                        }
                     } elseif ($qLow -match '^(kick|đá|da|đuổi|duoi|ban|cấm|cam)\s+(.+)$') {
                         $kbVerb = $Matches[1]
                         $kbTargetRaw = $Matches[2].Trim()
@@ -14273,6 +14309,9 @@ while ($true) {
                 }
                 # Thuc thi cac buoc lien hoan (actions) khi chu nhan goi chuoi lenh (tu dong bo qua neu actions[0] trung lenh chinh)
                 if (((Test-IsOwnerUin $uin) -or (Get-UserRoleLevel $uin) -ge 2) -and $script:IsHost -and $plan.actions -and $plan.actions.Count -gt 0) {
+                    $chainExecuted = 0
+                    $chainSkippedHeadless = New-Object System.Collections.Generic.List[string]
+                    $chainFailed = New-Object System.Collections.Generic.List[string]
                     for ($si = 0; $si -lt $plan.actions.Count; $si++) {
                         $step = $plan.actions[$si]
                         $sAct = [string]$step.action
@@ -14284,6 +14323,7 @@ while ($true) {
                                 if ($ru) { $ru } else { $step.target }
                             } else { $step.target }
                             if ($script:HeadlessAiActive -and ($sAct -in @("mute_chat","unmute_chat","mute_mic","unmute_mic","miclock","micunlock","xoanguoi","botlag","crashmap","autokill_add","leave_room","anti_map_on","anti_map_off"))) {
+                                $chainSkippedHeadless.Add($sAct)
                                 Write-BridgeLog "[CHAIN #$si] skipped PC-only $sAct in headless mode"
                             } elseif ($sAct -in @("mute_chat","unmute_chat")) {
                                 if ($sTgt -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $sTgt))) {
@@ -14293,13 +14333,19 @@ while ($true) {
                                         if ($GuardStrikes.ContainsKey($sTgt)) { $GuardStrikes.Remove($sTgt) }
                                         $null = $GuardMuted.Remove($sTgt)
                                     }
+                                    if ($mo -and $mo -notmatch '^ERR') { $chainExecuted++ } else { $chainFailed.Add("$sAct($sTgt)") }
                                     Write-BridgeLog "[CHAIN #$si] $sAct $sTgt -> $mo"
+                                } else {
+                                    $chainFailed.Add("$sAct($sTgt)")
                                 }
                             } elseif ($sAct -in @("mute_mic","unmute_mic")) {
                                 $mm = @{ mute_mic = "mute_mic"; unmute_mic = "open_mic" }[$sAct]
                                 if ($sTgt -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $sTgt))) {
                                     $mo = Invoke-MwSendMode $mm $sTgt
+                                    if ($mo -like "OK_*") { $chainExecuted++ } else { $chainFailed.Add("$sAct($sTgt)") }
                                     Write-BridgeLog "[CHAIN #$si] $mm $sTgt -> $mo"
+                                } else {
+                                    $chainFailed.Add("$sAct($sTgt)")
                                 }
                             } elseif ($sAct -in @("miclock","micunlock")) {
                                 $mm2 = if ($sAct -eq "miclock") { "mute_mic" } else { "open_mic" }
@@ -14310,6 +14356,7 @@ while ($true) {
                                         if ($sAct -eq "miclock") { $script:MicTargets[$uN2] = $true }
                                         elseif ($script:MicTargets.ContainsKey($uN2)) { $script:MicTargets.Remove($uN2) }
                                         $mo = Invoke-MwSendMode $mm2 $uN2
+                                        if ($mo -like "OK_*") { $chainExecuted++ } else { $chainFailed.Add("$sAct($uN2)") }
                                         Write-BridgeLog "[CHAIN #$si] $sAct $uN2 -> $mo"
                                     }
                                 } elseif ($sTgt -in @("all","others","0","")) {
@@ -14321,10 +14368,12 @@ while ($true) {
                                             if ($cu -and (-not (Test-IsOwnerUin $cu))) { $null = Invoke-MwSendMode $mm2 $cu }
                                         }
                                     }
+                                    $chainExecuted++
                                     Write-BridgeLog "[CHAIN #$si] $sAct all"
                                 }
                             } elseif ($sAct -eq "xoanguoi") {
                                 $xrC = Invoke-RoomAction "kick" $uin "others" "ban" ""
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] xoanguoi -> $($xrC.result)"
                             } elseif ($sAct -in @("botlag","crashmap")) {
                                 $secsC = if ($step.arg2 -match '^\d+$') { [Math]::Min(120, [Math]::Max(1, [int]$step.arg2)) } else { 10 }
@@ -14332,9 +14381,11 @@ while ($true) {
                                 $tgtC  = if ($sTgt -and $sTgt -ne "0" -and $sTgt -match '^\d+$') { $sTgt } else { "others" }
                                 $perC  = if ($sAct -eq "crashmap") { 80 } else { 20 }
                                 $script:Flood = @{ until = (Get-Date).AddSeconds($secsC); secs = $secsC; target = $tgtC; mob = $mobC; per = $perC }
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] $sAct ${secsC}s target=$tgtC"
                             } elseif ($sAct -eq "stoplag") {
                                 $script:Flood = $null
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] stoplag"
                             } elseif ($sAct -eq "rainbow") {
                                 $txtC = if ($step.arg) { [string]$step.arg } else { "" }
@@ -14343,89 +14394,137 @@ while ($true) {
                                     $wordsC = $txtC -split '\s+'
                                     $rbC = for ($wiC = 0; $wiC -lt $wordsC.Length; $wiC++) { $colsC[$wiC % $colsC.Length] + $wordsC[$wiC] }
                                     $null = Send-RawRoomChat ($rbC -join ' ')
+                                    $chainExecuted++
                                 }
                                 Write-BridgeLog "[CHAIN #$si] rainbow"
                             } elseif ($sAct -eq "music_eq") {
                                 $eqC = if ($step.arg) { ([string]$step.arg).ToLower().Trim() } else { "hifi" }
                                 $null = [MwMusicPlayer]::SetEq($eqC)
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] music_eq $eqC"
                             } elseif ($sAct -eq "stop_cloud") {
                                 Stop-Process -Name mw_cloud_keeper -Force -ErrorAction SilentlyContinue
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] stop_cloud"
                             } elseif ($sAct -eq "start_cloud") {
                                 $keeperExeC = Join-Path $script:BridgeDir "mw_cloud_keeper.exe"
                                 if (Test-Path $keeperExeC) {
                                     Start-Process -FilePath $keeperExeC -WorkingDirectory $script:BridgeDir -WindowStyle Hidden -ErrorAction SilentlyContinue
+                                    $chainExecuted++
+                                } else {
+                                    $chainFailed.Add("start_cloud")
                                 }
                                 Write-BridgeLog "[CHAIN #$si] start_cloud"
                             } elseif ($sAct -eq "kick") {
-                                if ($sTgt -and (-not (Test-IsOwnerUin $sTgt))) {
-                                    $kr = if ($script:HeadlessAiActive) { $null } else { Invoke-RoomAction "kick" $uin $sTgt $step.arg $step.arg2 }
-                                    if ($sTgt -match '^\d{5,}$') { $null = Invoke-MwSendMode "kick" $sTgt }
-                                    Write-BridgeLog "[CHAIN #$si] kick $sTgt -> $(if($kr){$kr.result}else{'headless_cp'})"
+                                if ($script:HeadlessAiActive) {
+                                    if ($sTgt -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $sTgt))) {
+                                        $mwK = Invoke-MwSendMode "kick" $sTgt
+                                        if ($mwK -like "OK_*") { $chainExecuted++ } else { $chainFailed.Add("kick($sTgt)") }
+                                        Write-BridgeLog "[CHAIN #$si] kick $sTgt -> headless_cp=$mwK"
+                                    } else {
+                                        $chainFailed.Add("kick($sTgt)")
+                                        Write-BridgeLog "[CHAIN #$si] kick '$sTgt' -> ERR_NO_TARGET (headless requires valid room player or UID)"
+                                    }
+                                } elseif ($sTgt -and (-not (Test-IsOwnerUin $sTgt))) {
+                                    $kr = Invoke-RoomAction "kick" $uin $sTgt $step.arg $step.arg2
+                                    $mwK = if ($sTgt -match '^\d{5,}$') { Invoke-MwSendMode "kick" $sTgt } else { "skip" }
+                                    $krStr = if ($kr -and $kr.result) { [string]$kr.result } else { "ERR_IPC" }
+                                    if (($krStr -eq "OK_KICK:0" -or $krStr -match '^ERR') -and ($mwK -eq "skip" -or $mwK -match '^ERR')) {
+                                        $chainFailed.Add("kick($sTgt)")
+                                    } else {
+                                        $chainExecuted++
+                                    }
+                                    Write-BridgeLog "[CHAIN #$si] kick $sTgt -> lua=$krStr mw=$mwK"
+                                } else {
+                                    $chainFailed.Add("kick($sTgt)")
                                 }
                             } elseif ($sAct -eq "autokick_add") {
                                 if ($sTgt -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $sTgt))) {
                                     $null = $AutoKickSet.Add($sTgt)
                                     if (-not $script:HeadlessAiActive) { $null = Invoke-RoomAction "kick" $uin $sTgt "ban" "" }
                                     $null = Invoke-MwSendMode "kick" $sTgt
+                                    $chainExecuted++
                                     Write-BridgeLog "[CHAIN #$si] autokick_add $sTgt"
+                                } else {
+                                    $chainFailed.Add("autokick_add($sTgt)")
                                 }
                             } elseif ($sAct -eq "autokick_del") {
                                 if ($sTgt -eq "all") { $AutoKickSet.Clear() } elseif ($sTgt) { $null = $AutoKickSet.Remove($sTgt) }
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] autokick_del $sTgt"
                             } elseif ($sAct -eq "autokill_add") {
                                 if ((-not $script:HeadlessAiActive) -and $sTgt -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $sTgt))) {
                                     $null = $AutoKillSet.Add($sTgt)
                                     $null = Invoke-RoomAction "kill" $uin $sTgt "" ""
+                                    $chainExecuted++
                                     Write-BridgeLog "[CHAIN #$si] autokill_add $sTgt"
                                 }
                             } elseif ($sAct -eq "autokill_del") {
                                 if ($sTgt -eq "all") { $AutoKillSet.Clear() } elseif ($sTgt) { $null = $AutoKillSet.Remove($sTgt) }
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] autokill_del $sTgt"
                             } elseif ($sAct -eq "guard_on") {
                                 $GuardEnabled = $true; $GuardMode = "mute"
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] guard_on"
                             } elseif ($sAct -eq "guard_off") {
                                 $GuardEnabled = $false
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] guard_off"
                             } elseif ($sAct -eq "music_stop") {
                                 $mKilledC = Stop-AllAiMusic
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] music_stop killed=$mKilledC"
                             } elseif ($sAct -eq "music_pause") {
                                 $null = [MwMusicPlayer]::SendPipeCmd("PAUSE")
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] music_pause"
                             } elseif ($sAct -eq "music_resume") {
                                 $null = [MwMusicPlayer]::SendPipeCmd("RESUME")
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] music_resume"
                             } elseif ($sAct -eq "music_vol") {
                                 if ($step.arg -match '(\d{1,3})') {
                                     $vC = [Math]::Max(0, [Math]::Min(100, [int]$Matches[1]))
                                     $null = [MwMusicPlayer]::SendPipeCmd("VOL $vC")
+                                    $chainExecuted++
                                 }
                                 Write-BridgeLog "[CHAIN #$si] music_vol $($step.arg)"
                             } elseif ($sAct -eq "music_play") {
                                 $mVolC = if ($step.arg2 -match '^\d{1,3}$') { [int]$step.arg2 } else { 80 }
                                 $null = Start-AiRoomMusic ([string]$step.arg) $mVolC $true
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] music_play $($step.arg)"
                             } elseif ($sAct -eq "leave_room") {
-                                if (-not $script:HeadlessAiActive) { $null = Invoke-IpcCmd @{ cmd = "leave_room" } }
+                                if (-not $script:HeadlessAiActive) { $null = Invoke-IpcCmd @{ cmd = "leave_room" }; $chainExecuted++ }
                                 Write-BridgeLog "[CHAIN #$si] leave_room"
                             } elseif ($sAct -eq "say") {
-                                if ($step.arg) { $null = Send-YellowRoomChat ([string]$step.arg) }
+                                if ($step.arg) { $null = Send-YellowRoomChat ([string]$step.arg); $chainExecuted++ }
                                 Write-BridgeLog "[CHAIN #$si] say"
                             } elseif ($sAct -eq "fake_chat") {
                                 $fNameC = if ($sTgt -and $RecentPlayers.ContainsKey($sTgt)) { [string]$RecentPlayers[$sTgt] } elseif ($step.arg2) { $step.arg2 } else { $sTgt }
                                 $colonC = [Text.Encoding]::UTF8.GetString([byte[]]@(0xEF,0xBC,0x9A))
                                 $null = Send-RawRoomChat ("#L" + $fNameC + "#n" + $colonC + "#n#cffffff" + [string]$step.arg)
+                                $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] fake_chat $fNameC"
                             } elseif ($script:HeadlessAiActive) {
+                                $chainSkippedHeadless.Add($sAct)
                                 Write-BridgeLog "[CHAIN #$si] skipped Lua-only $sAct in headless mode"
                             } else {
                                 $sr2 = Invoke-RoomAction $sAct $uin $sTgt $step.arg $step.arg2
-                                Write-BridgeLog "[CHAIN #$si] $sAct target=$sTgt arg=$($step.arg) arg2=$($step.arg2) -> $($sr2.result)"
+                                $sr2Res = if ($sr2 -and $sr2.result) { [string]$sr2.result } else { "ERR_IPC" }
+                                if ($sr2Res -match '^ERR' -or $sr2Res -match ':0$') { $chainFailed.Add("$sAct($sTgt)") } else { $chainExecuted++ }
+                                Write-BridgeLog "[CHAIN #$si] $sAct target=$sTgt arg=$($step.arg) arg2=$($step.arg2) -> $sr2Res"
                             }
                             Start-Sleep -Milliseconds 90
+                        }
+                    }
+                    if ($act -eq "chat" -and $chainExecuted -eq 0 -and ($chainSkippedHeadless.Count -gt 0 -or $chainFailed.Count -gt 0)) {
+                        $execFailed = $true
+                        if ($chainSkippedHeadless.Count -gt 0) {
+                            $replyLines = @("Chế độ điện thoại/Headless không chạy được lệnh Lua ($($chainSkippedHeadless -join ', ')); chỉ dùng được AI chat, tra cứu, botmic, nối chat, nhạc, kick UID.")
+                        } else {
+                            $replyLines = @("Không tìm thấy mục tiêu hợp lệ hoặc thực hiện chưa thành công ($($chainFailed -join ', ')).")
                         }
                     }
                 }

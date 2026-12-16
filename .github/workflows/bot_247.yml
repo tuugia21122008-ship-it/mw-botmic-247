@@ -775,7 +775,7 @@ jobs:
                 $alines = @(Get-Content "$PWD\ai_chat_bridge.log" -Encoding UTF8 -ErrorAction SilentlyContinue)
                 if ($alines.Count -lt $printedAi) { $printedAi = 0 }
                 if ($alines.Count -gt $printedAi) {
-                  $alines[$printedAi..($alines.Count - 1)] | Where-Object { $_ -match '\[HEADLESS-AI\]|\[/AI\]|\[AI->ROOM\]|\[MAIN-ERR\]|\[FATAL-CLR\]|Starting /AI|\[\+\] /AI|\[MUSIC|\[AI-BOTMIC\]|\[AI-CHATBRIDGE\]|\[AI-MICBRIDGE\]|\[GUARD\]|\[LLM\]|\[SCAN_ROOMS\]|\[MICWHO\]|\[EXEC\]' } | ForEach-Object { Write-Host "[AI] $_" }
+                  $alines[$printedAi..($alines.Count - 1)] | Where-Object { $_ -match '\[HEADLESS-AI\]|\[/AI\]|\[AI->ROOM\]|\[MAIN-ERR\]|\[FATAL-CLR\]|Starting /AI|\[\+\] /AI|\[MUSIC|\[AI-BOTMIC\]|\[AI-CHATBRIDGE\]|\[AI-MICBRIDGE\]|\[AI-SPEAK-ONLY\]|\[AI-LISTEN-ONLY\]|\[AI-MIC\+CHAT-BRIDGE\]|\[AI-CHATMA\]|\[AI-CONNECT-FULL\]|\[AI-WATCH-RESTORE\]|\[GUARD|\[LLM\]|\[SCAN_ROOMS\]|\[MICWHO\]|\[EXEC\]|\[CHAIN|\[AUTOKICK|\[MW_PROFILE|\[WEB_SEARCH\]|\[ROLE' } | ForEach-Object { Write-Host "[AI] $_" }
                   $printedAi = $alines.Count
                 }
               }
@@ -810,7 +810,7 @@ jobs:
                 $aiRestartCount++
                 $aiBackoff = [Math]::Min(30, 5 * $aiRestartCount)
                 Write-Host "[!] mw_ai_chat_bridge.ps1 exited early (code=$($pAi.ExitCode), restart #$aiRestartCount), restarting in ${aiBackoff}s..."
-                Stop-Process -Name mw_chatwatch -Force -ErrorAction SilentlyContinue
+                Stop-Process -Name mw_chatwatch, mw_voice_relay -Force -ErrorAction SilentlyContinue
                 Start-Sleep -Seconds $aiBackoff
                 $pAi = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile","-ExecutionPolicy","Bypass","-File","$PWD\mw_ai_chat_bridge.ps1","-HeadlessOnly","-FollowUid",$aiFollowUid) -WorkingDirectory "$PWD" -PassThru -NoNewWindow
               } elseif ($null -ne $pAi) {
@@ -826,7 +826,7 @@ jobs:
           Start-Sleep -Seconds 2
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           if ($null -ne $pAi) { Stop-Process -Id $pAi.Id -Force -ErrorAction SilentlyContinue }
-          Stop-Process -Name mw_voice, mw_chatwatch -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name mw_voice, mw_voice_relay, mw_chatwatch -Force -ErrorAction SilentlyContinue
 
       - name: Self-trigger next 5h30m cycle
         if: always() && steps.guard.outputs.skip != 'true' && cancelled() == false

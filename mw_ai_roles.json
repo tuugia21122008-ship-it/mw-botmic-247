@@ -18,27 +18,6 @@
                     ],
     "chat_color":  "#cffffff",
     "botmic_vol":  100,
-    "active_watch":  {
-                         "spoof":  "",
-                         "targets":  [
-                                         "1256923822"
-                                     ],
-                         "target":  "1256923822",
-                         "saved_ts":  1797432459,
-                         "mode":  "noichat",
-                         "bridgeMode":  "native",
-                         "isDe":  true,
-                         "vol":  100
-                     },
-    "active_mic_bridge":  {
-                              "targets":  [
-                                              "1256923822"
-                                          ],
-                              "speakOnly":  false,
-                              "listenOnly":  false,
-                              "target":  "1256923822",
-                              "saved_ts":  1797432459,
-                              "isDe":  true,
-                              "vol":  100
-                          }
+    "active_watch":  null,
+    "active_mic_bridge":  null
 }

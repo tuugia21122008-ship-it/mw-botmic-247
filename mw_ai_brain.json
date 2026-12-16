@@ -1,7 +1,5 @@
 {
     "owner_quotes":  [
-                         "noi nghe 1311603871",
-                         "nối thêm phòng 1294352276",
                          "tat chat",
                          "not chat 1127952603",
                          "tat noi map",
@@ -14,7 +12,9 @@
                          "nối chatt all map",
                          "minhdz",
                          "đớp đồ an lúc 10h liệu có béo",
-                         "chào bạn"
+                         "chào bạn",
+                         "kick tèo",
+                         "kick shi"
                      ],
     "rules":  [
 
@@ -58,12 +58,6 @@
                   "ua":  3
               },
     "phrases":  [
-                    "bị xoá 3 map à",
-                    "dua nao xoá v",
-                    "ch kịp kick nó",
-                    "dag dinh nói cgi quên r",
-                    "nó hay vô map t lắm m",
-                    "có m rung thôi",
                     "t ch nhổ vào mặt nó nha m",
                     "wii k vao a",
                     "ra call ig cho ****",
@@ -137,7 +131,13 @@
                     "nhỏ kia tìm tui r linh",
                     "ăn nào mít",
                     "sủi tiếp",
-                    "ai gai xih bên đấy cho tôi lm quen"
+                    "ai gai xih bên đấy cho tôi lm quen",
+                    "bin là ai",
+                    "dawnbin là ai",
+                    "t kh vo dc map kia",
+                    "chơi tiến lên ik",
+                    "helo dương",
+                    "Ly thấy anh đẹp trai ko"
                 ],
     "players":  {
                     "1337009974":  {
@@ -207,15 +207,15 @@
                                    },
                     "1337638652":  {
                                        "quotes":  [
-                                                      "để qua acc em bông",
-                                                      "game k rủ",
-                                                      "Xin chào",
                                                       "ăn nào mít z",
-                                                      "ăn nào mít"
+                                                      "ăn nào mít",
+                                                      "bin là ai",
+                                                      "dawnbin là ai",
+                                                      "helo dương"
                                                   ],
-                                       "msgs":  9,
+                                       "msgs":  14,
                                        "nick":  "forgive me if u can",
-                                       "seen":  "2026-12-16 21:40"
+                                       "seen":  "2026-12-16 22:06"
                                    },
                     "1135014568":  {
                                        "quotes":  [
@@ -275,13 +275,14 @@
                                        "nick":  "@@\u0026\u0027@@",
                                        "seen":  "2026-12-16 12:17"
                                    },
-                    "1321162470":  {
+                    "1347134645":  {
                                        "quotes":  [
-                                                      "t cx chạ có j ấn tượng-))"
+                                                      "mình mới chơi cái này á",
+                                                      "mọi người mong giúp đỡ"
                                                   ],
-                                       "msgs":  4,
-                                       "nick":  "DaLaNgoaiLe\nCoTe\nE Van Thw",
-                                       "seen":  "2026-12-14 19:31"
+                                       "msgs":  3,
+                                       "nick":  "Z_n.hihihaha🫰",
+                                       "seen":  "2026-12-14 23:14"
                                    },
                     "1264046918":  {
                                        "quotes":  [
@@ -378,6 +379,18 @@
                                        "nick":  "★NAM",
                                        "seen":  "2026-12-15 17:53"
                                    },
+                    "1314145879":  {
+                                       "quotes":  [
+                                                      "Cp tán cj này ik",
+                                                      "Tht éa",
+                                                      "Tán ik",
+                                                      "Cp nhại ròii -)",
+                                                      "Haie cn mèo"
+                                                  ],
+                                       "msgs":  9,
+                                       "nick":  "Good  ^ 3 ^",
+                                       "seen":  "2026-12-14 22:04"
+                                   },
                     "1202908416":  {
                                        "quotes":  [
 
@@ -403,13 +416,13 @@
                                        "nick":  "uoc mo lay chong tay",
                                        "seen":  "2026-12-14 17:18"
                                    },
-                    "1311603871":  {
+                    "1271143316":  {
                                        "quotes":  [
-
+                                                      "cho bn"
                                                   ],
-                                       "msgs":  1,
-                                       "nick":  "muadongthieuanh.",
-                                       "seen":  "2026-12-14 22:02"
+                                       "msgs":  2,
+                                       "nick":  "ck em dayy",
+                                       "seen":  "2026-12-14 20:41"
                                    },
                     "1335733911":  {
                                        "quotes":  [
@@ -419,6 +432,15 @@
                                        "msgs":  4,
                                        "nick":  "★Grinne°_914♪",
                                        "seen":  "2026-12-15 17:08"
+                                   },
+                    "1072814662":  {
+                                       "quotes":  [
+                                                      "t kh vo dc map kia",
+                                                      "chơi tiến lên ik"
+                                                  ],
+                                       "msgs":  2,
+                                       "nick":  "míu mỉu mìu miu",
+                                       "seen":  "2026-12-16 22:05"
                                    },
                     "1284892847":  {
                                        "quotes":  [
@@ -440,6 +462,14 @@
                                        "msgs":  2,
                                        "nick":  "@LeAnhKhoa",
                                        "seen":  "2026-12-16 11:53"
+                                   },
+                    "1335171964":  {
+                                       "quotes":  [
+                                                      "Ly thấy anh đẹp trai ko"
+                                                  ],
+                                       "msgs":  2,
+                                       "nick":  "Dũng_VN16",
+                                       "seen":  "2026-12-16 22:09"
                                    },
                     "1296209854":  {
                                        "quotes":  [
@@ -709,18 +739,6 @@
                                        "nick":  "1",
                                        "seen":  "2026-12-15 17:56"
                                    },
-                    "1320694401":  {
-                                       "quotes":  [
-                                                      "thiên đàng",
-                                                      "nghị lực nquas",
-                                                      "ô ko bt à",
-                                                      "giời ơi",
-                                                      "tất cả tại linh"
-                                                  ],
-                                       "msgs":  46,
-                                       "nick":  "::D:D................",
-                                       "seen":  "2026-12-16 21:40"
-                                   },
                     "1157276856":  {
                                        "quotes":  [
                                                       "hello thanh",
@@ -764,6 +782,18 @@
                                        "msgs":  2,
                                        "nick":  "ɞCp-0•Miniʚ",
                                        "seen":  "2026-12-15 11:36"
+                                   },
+                    "1320892358":  {
+                                       "quotes":  [
+                                                      "minhdz",
+                                                      "đớp đồ an lúc 10h liệu có béo",
+                                                      "chào bạn",
+                                                      "kick tèo",
+                                                      "kick shi"
+                                                  ],
+                                       "msgs":  68,
+                                       "nick":  "Minhhh\u0026",
+                                       "seen":  "2026-12-16 21:53"
                                    },
                     "1315190623":  {
                                        "quotes":  [
@@ -810,15 +840,6 @@
                                        "msgs":  1,
                                        "nick":  "° Haa hay buon..? °",
                                        "seen":  "2026-12-15 17:58"
-                                   },
-                    "1269608632":  {
-                                       "quotes":  [
-                                                      "/tấngtthuong",
-                                                      "/tangsatthuong"
-                                                  ],
-                                       "msgs":  2,
-                                       "nick":  "Bi-GTcx",
-                                       "seen":  "2026-12-15 11:57"
                                    },
                     "1262312569":  {
                                        "quotes":  [
@@ -965,14 +986,6 @@
                                        "msgs":  2,
                                        "nick":  "Doom slayer",
                                        "seen":  "2026-12-14 19:59"
-                                   },
-                    "1293499899":  {
-                                       "quotes":  [
-
-                                                  ],
-                                       "msgs":  2,
-                                       "nick":  "Wanwan,,.,",
-                                       "seen":  "2026-12-15 03:27"
                                    },
                     "1162206066":  {
                                        "quotes":  [
@@ -1126,6 +1139,17 @@
                                        "nick":  "_ThanhDeptrai.",
                                        "seen":  "2026-12-15 13:34"
                                    },
+                    "1299702873":  {
+                                       "quotes":  [
+                                                      "aura thk nao day",
+                                                      "bản lĩnh solo đàn chay",
+                                                      "hãy học nhạc lí",
+                                                      "đừng học vẹt"
+                                                  ],
+                                       "msgs":  4,
+                                       "nick":  "@@Hiệp",
+                                       "seen":  "2026-12-15 17:52"
+                                   },
                     "1309147114":  {
                                        "quotes":  [
                                                       "Xin chào",
@@ -1175,15 +1199,6 @@
                                        "msgs":  13,
                                        "nick":  "nu9 H E N T A I",
                                        "seen":  "2026-12-15 20:36"
-                                   },
-                    "1347134645":  {
-                                       "quotes":  [
-                                                      "mình mới chơi cái này á",
-                                                      "mọi người mong giúp đỡ"
-                                                  ],
-                                       "msgs":  3,
-                                       "nick":  "Z_n.hihihaha🫰",
-                                       "seen":  "2026-12-14 23:14"
                                    },
                     "1224152460":  {
                                        "quotes":  [
@@ -1353,29 +1368,26 @@
                                        "nick":  "心如。",
                                        "seen":  "2026-12-14 19:02"
                                    },
-                    "1320892358":  {
+                    "1269608632":  {
                                        "quotes":  [
-                                                      "nối chatt all map",
-                                                      "tat chat",
-                                                      "minhdz",
-                                                      "đớp đồ an lúc 10h liệu có béo",
-                                                      "chào bạn"
+                                                      "/tấngtthuong",
+                                                      "/tangsatthuong"
                                                   ],
-                                       "msgs":  65,
-                                       "nick":  "Minhhh\u0026",
-                                       "seen":  "2026-12-16 21:46"
+                                       "msgs":  2,
+                                       "nick":  "Bi-GTcx",
+                                       "seen":  "2026-12-15 11:57"
                                    },
-                    "1314145879":  {
+                    "1320694401":  {
                                        "quotes":  [
-                                                      "Cp tán cj này ik",
-                                                      "Tht éa",
-                                                      "Tán ik",
-                                                      "Cp nhại ròii -)",
-                                                      "Haie cn mèo"
+                                                      "thiên đàng",
+                                                      "nghị lực nquas",
+                                                      "ô ko bt à",
+                                                      "giời ơi",
+                                                      "tất cả tại linh"
                                                   ],
-                                       "msgs":  9,
-                                       "nick":  "Good  ^ 3 ^",
-                                       "seen":  "2026-12-14 22:04"
+                                       "msgs":  46,
+                                       "nick":  "::D:D................",
+                                       "seen":  "2026-12-16 21:40"
                                    },
                     "1320196511":  {
                                        "quotes":  [
@@ -1446,13 +1458,13 @@
                                        "nick":  "˶⁠  Ú TỒI ✿",
                                        "seen":  "2026-12-16 11:41"
                                    },
-                    "1271143316":  {
+                    "1321162470":  {
                                        "quotes":  [
-                                                      "cho bn"
+                                                      "t cx chạ có j ấn tượng-))"
                                                   ],
-                                       "msgs":  2,
-                                       "nick":  "ck em dayy",
-                                       "seen":  "2026-12-14 20:41"
+                                       "msgs":  4,
+                                       "nick":  "DaLaNgoaiLe\nCoTe\nE Van Thw",
+                                       "seen":  "2026-12-14 19:31"
                                    },
                     "1312500014":  {
                                        "quotes":  [
@@ -1494,9 +1506,9 @@
                                                       "cheat lỏ",
                                                       "map nào"
                                                   ],
-                                       "msgs":  3,
+                                       "msgs":  4,
                                        "nick":  "..buồn ngủ..",
-                                       "seen":  "2026-12-14 17:20"
+                                       "seen":  "2026-12-16 22:10"
                                    },
                     "1305178983":  {
                                        "quotes":  [
@@ -1587,6 +1599,14 @@
                                        "msgs":  25,
                                        "nick":  "✿Ếch.",
                                        "seen":  "2026-12-15 02:06"
+                                   },
+                    "1311603871":  {
+                                       "quotes":  [
+
+                                                  ],
+                                       "msgs":  1,
+                                       "nick":  "muadongthieuanh.",
+                                       "seen":  "2026-12-14 22:02"
                                    },
                     "1011335577":  {
                                        "quotes":  [
@@ -1897,9 +1917,9 @@
                                                       "Xin chào",
                                                       "ai gai xih bên đấy cho tôi lm quen"
                                                   ],
-                                       "msgs":  113,
+                                       "msgs":  114,
                                        "nick":  "ily❀",
-                                       "seen":  "2026-12-16 21:47"
+                                       "seen":  "2026-12-16 21:51"
                                    },
                     "1111899766":  {
                                        "quotes":  [
@@ -1947,16 +1967,13 @@
                                        "nick":  "ɱιu",
                                        "seen":  "2026-12-15 02:46"
                                    },
-                    "1299702873":  {
+                    "1293499899":  {
                                        "quotes":  [
-                                                      "aura thk nao day",
-                                                      "bản lĩnh solo đàn chay",
-                                                      "hãy học nhạc lí",
-                                                      "đừng học vẹt"
+
                                                   ],
-                                       "msgs":  4,
-                                       "nick":  "@@Hiệp",
-                                       "seen":  "2026-12-15 17:52"
+                                       "msgs":  2,
+                                       "nick":  "Wanwan,,.,",
+                                       "seen":  "2026-12-15 03:27"
                                    }
                 },
     "enabled":  true
