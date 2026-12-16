@@ -32,5 +32,7 @@
   "guild_id": "1486965251818913932",
   "provisioned": true,
   "setup_prompt_channel_id": "1486965252368105524",
-  "setup_prompt_message_id": "1579451651104837774"
+  "setup_prompt_message_id": "1579451651104837774",
+  "ai_lease_channel_id": "1581008865762353224",
+  "ai_lease_message_id": "1582778759394631865"
 }

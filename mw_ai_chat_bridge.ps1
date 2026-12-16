@@ -1831,10 +1831,129 @@ function Sync-HeadlessRoomRoster([bool]$force = $false) {
     }
 }
 
+$script:IsGithubRunner = ($env:GITHUB_ACTIONS -eq "true" -or $env:GITHUB_ACTIONS -eq "1")
+$script:AiLeaseChId = "1581008865762353224"
+$script:AiLeaseMsgId = "1582778759394631865"
+$script:AiLeaseConfigLoaded = $false
+$script:LastAiLeaseSyncUtc = [DateTime]::MinValue
+$script:LastAiLeaseCheckUtc = [DateTime]::MinValue
+$script:PcLeaseActiveCached = $false
+$script:GhStandbyLogged = $false
+
+function Load-AiLeaseConfig {
+    if ($script:AiLeaseConfigLoaded) { return }
+    $script:AiLeaseConfigLoaded = $true
+    try {
+        $chPath = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_channels.json" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_channels.json" }
+        if (Test-Path $chPath) {
+            $cj = Get-Content $chPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($cj.ai_lease_channel_id) { $script:AiLeaseChId = [string]$cj.ai_lease_channel_id }
+            if ($cj.ai_lease_message_id) { $script:AiLeaseMsgId = [string]$cj.ai_lease_message_id }
+        }
+    } catch {}
+}
+
+function Send-AiLeasePatch([string]$nodeTag, [int64]$tsEp, [string]$modeTag) {
+    Load-AiLeaseConfig
+    if (-not $script:AiLeaseChId -or -not $script:AiLeaseMsgId) { return }
+    $tok = Get-DiscordBotToken
+    if (-not $tok) { return }
+    try {
+        $url = "https://discord.com/api/v10/channels/$($script:AiLeaseChId)/messages/$($script:AiLeaseMsgId)"
+        $req = [System.Net.HttpWebRequest]::Create($url)
+        $req.Method = "PATCH"
+        $req.Timeout = 2500
+        $req.ReadWriteTimeout = 2500
+        $req.UserAgent = "DiscordBot (mw_ai_bridge, 2.0)"
+        $req.ContentType = "application/json; charset=utf-8"
+        $req.Headers.Add("Authorization", "Bot $tok")
+        $payload = (@{ content = "[AI-LEASE] node=$nodeTag ts=$tsEp mode=$modeTag" } | ConvertTo-Json -Compress)
+        $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+        $req.ContentLength = $bytes.Length
+        $rs = $req.GetRequestStream()
+        $rs.Write($bytes, 0, $bytes.Length)
+        $rs.Close()
+        $resp = $req.GetResponse()
+        $resp.Close()
+    } catch {}
+}
+
+function Sync-PcAiLease([bool]$localGameActive) {
+    if ($script:IsGithubRunner) { return }
+    $nowU = [DateTime]::UtcNow
+    if ($script:LastAiLeaseSyncUtc -ne [DateTime]::MinValue -and (($nowU - $script:LastAiLeaseSyncUtc).TotalSeconds -lt 15.0)) { return }
+    $script:LastAiLeaseSyncUtc = $nowU
+    $ep = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $mTag = if ($localGameActive) { "ipc" } elseif ($script:HeadlessAiActive) { "headless" } else { "idle" }
+    Send-AiLeasePatch "PC" $ep $mTag
+}
+
+function Release-PcAiLease {
+    if ($script:IsGithubRunner) { return }
+    Send-AiLeasePatch "NONE" 0 "off"
+}
+
+function Test-PcAiLeaseActive {
+    if (-not $script:IsGithubRunner) { return $false }
+    $nowU = [DateTime]::UtcNow
+    if ($script:LastAiLeaseCheckUtc -ne [DateTime]::MinValue -and (($nowU - $script:LastAiLeaseCheckUtc).TotalSeconds -lt 10.0)) {
+        return $script:PcLeaseActiveCached
+    }
+    $script:LastAiLeaseCheckUtc = $nowU
+    Load-AiLeaseConfig
+    if (-not $script:AiLeaseChId -or -not $script:AiLeaseMsgId) { return $false }
+    $tok = Get-DiscordBotToken
+    if (-not $tok) { return $false }
+    try {
+        $url = "https://discord.com/api/v10/channels/$($script:AiLeaseChId)/messages/$($script:AiLeaseMsgId)"
+        $req = [System.Net.HttpWebRequest]::Create($url)
+        $req.Method = "GET"
+        $req.Timeout = 2500
+        $req.ReadWriteTimeout = 2500
+        $req.UserAgent = "DiscordBot (mw_ai_bridge, 2.0)"
+        $req.Headers.Add("Authorization", "Bot $tok")
+        $resp = $req.GetResponse()
+        $sr = New-Object System.IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)
+        $raw = $sr.ReadToEnd()
+        $sr.Close()
+        $resp.Close()
+        $obj = $raw | ConvertFrom-Json
+        $txt = if ($obj -and $obj.content) { [string]$obj.content } else { "" }
+        if ($txt -match 'node=PC\s+ts=(\d+)') {
+            $pcTs = [int64]$Matches[1]
+            $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $pcTs
+            $script:PcLeaseActiveCached = ($age -ge -30 -and $age -lt 40)
+            return $script:PcLeaseActiveCached
+        }
+        $script:PcLeaseActiveCached = $false
+    } catch {}
+    return $script:PcLeaseActiveCached
+}
+
 function Ensure-HeadlessAiFollower {
     if (-not $script:HeadlessFollowEnabled -and (-not $HeadlessOnly)) { return }
     $nowU = [DateTime]::UtcNow
     $localGameActive = (-not $HeadlessOnly) -and ($script:LastLocalIpcOkUtc -ne [DateTime]::MinValue) -and (($nowU - $script:LastLocalIpcOkUtc).TotalSeconds -lt 8.0) -and ($script:LastLocalInRoomUtc -ne [DateTime]::MinValue) -and (($nowU - $script:LastLocalInRoomUtc).TotalSeconds -lt 45.0)
+    if ($script:IsGithubRunner) {
+        if (Test-PcAiLeaseActive) {
+            if ([MwHeadlessAiFollower]::IsAlive() -or $script:HeadlessAiActive) {
+                [MwHeadlessAiFollower]::Stop()
+                $script:HeadlessAiActive = $false
+                $script:HeadlessRoomOwner = ""
+                Clear-HeadlessRoomState
+                Write-BridgeLog "[HEADLESS-AI] PC lease active -> GitHub /AI yielded to standby (auto-failover)."
+            } elseif (-not $script:GhStandbyLogged) {
+                $script:GhStandbyLogged = $true
+                Write-BridgeLog "[HEADLESS-AI] PC lease active -> GitHub /AI standby until PC stops."
+            }
+            return
+        } elseif ($script:GhStandbyLogged) {
+            $script:GhStandbyLogged = $false
+            Write-BridgeLog "[HEADLESS-AI] PC lease expired/released -> GitHub /AI taking over 24/7."
+        }
+    } else {
+        Sync-PcAiLease $localGameActive
+    }
     if ($localGameActive) {
         if ([MwHeadlessAiFollower]::IsAlive() -or $script:HeadlessAiActive) {
             [MwHeadlessAiFollower]::Stop()
@@ -11985,6 +12104,7 @@ function Test-ParentGoneAndShutdown {
     try { $null = Stop-AiBotmic } catch {}
     try { $null = Stop-AiBotchat } catch {}
     try { [MwHeadlessAiFollower]::Stop() } catch {}
+    try { Release-PcAiLease } catch {}
     try { $null = [MwAiChatHub]::StopAll() } catch {}
     try { Set-AutoNoimicWhitelist "" } catch {}
     foreach ($pn in @("mw_voice", "mw_dnsfix", "mw_bot", "mw_cloud_keeper")) {
