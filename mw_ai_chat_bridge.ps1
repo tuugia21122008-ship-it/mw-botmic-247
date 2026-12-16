@@ -1572,7 +1572,7 @@ public static class MwHeadlessAiFollower {
         }
         var psi = new ProcessStartInfo {
             FileName = exePath,
-            Arguments = followUid + " 0 1",
+            Arguments = "--follow " + followUid + " 0 1",
             WorkingDirectory = Path.GetDirectoryName(exePath),
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -1624,7 +1624,19 @@ public static class MwHeadlessAiFollower {
                             ChatQ.Enqueue(line.Substring(5).Trim());
                         }
                     } else if (line.StartsWith("STATUS ")) {
-                        StatusQ.Enqueue(line.Substring(7).Trim());
+                        string sj = line.Substring(7).Trim();
+                        if (sj.IndexOf("\"reconnected\"", StringComparison.OrdinalIgnoreCase) >= 0) {
+                            var mBotR = Regex.Match(sj, "\"bot_uin\"\\s*:\\s*\"?(\\d+)\"?");
+                            var mOwnR = Regex.Match(sj, "\"owner\"\\s*:\\s*\"?(\\d+)\"?");
+                            var mRidR = Regex.Match(sj, "\"rid\"\\s*:\\s*\"([^\"]*)\"");
+                            lock (Sync) {
+                                if (mBotR.Success) BotUin = mBotR.Groups[1].Value;
+                                if (mOwnR.Success) RoomOwner = mOwnR.Groups[1].Value;
+                                if (mRidR.Success) RoomRid = mRidR.Groups[1].Value;
+                                ReadyAtUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                            }
+                        }
+                        StatusQ.Enqueue(sj);
                     }
                 }
             } catch {}
@@ -1683,6 +1695,106 @@ public static class MwHeadlessAiFollower {
 "@ -ErrorAction Stop
 }
 
+$script:HeadlessChatHistory = New-Object System.Collections.Generic.List[string]
+$script:HeadlessChatCounts = @{}
+$script:HeadlessRoomPlayers = @{}
+$script:HeadlessUidInfoCache = @{}
+
+function Clear-HeadlessRoomState {
+    $script:HeadlessChatHistory.Clear()
+    $script:HeadlessChatCounts.Clear()
+    $script:HeadlessRoomPlayers.Clear()
+}
+
+function Resolve-HeadlessUidInfo([string]$uid, [bool]$force = $false) {
+    $u = Normalize-MwUid $uid
+    if (-not $u -or $u -notmatch '^\d{5,12}$') { return $null }
+    $nowC = [DateTime]::UtcNow
+    if ((-not $force) -and $script:HeadlessUidInfoCache.ContainsKey($u) -and ($nowC - $script:HeadlessUidInfoCache[$u].ts).TotalSeconds -lt 15.0) {
+        return $script:HeadlessUidInfoCache[$u].data
+    }
+    $profExe = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_profile.exe" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_profile.exe" }
+    if (-not (Test-Path $profExe)) { return $null }
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $profExe
+        $psi.Arguments = "$u --json"
+        $psi.WorkingDirectory = (Split-Path -Parent $profExe)
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $pr = [System.Diagnostics.Process]::Start($psi)
+        if (-not $pr) { return $null }
+        $outTxt = $pr.StandardOutput.ReadToEnd()
+        $null = $pr.WaitForExit(4500)
+        if (-not $pr.HasExited) { try { $pr.Kill() } catch {} }
+        $pr.Dispose()
+        if (-not $outTxt) { return $null }
+        # Strip any diagnostic prefix lines (e.g. "[*] dung session cache...") before JSON array
+        $jStart = -1
+        $linesOut = $outTxt -split "`r?`n"
+        for ($li = 0; $li -lt $linesOut.Count; $li++) {
+            $lt = $linesOut[$li].Trim()
+            if ($lt -eq "[" -or $lt.StartsWith("[{")) { $jStart = $li; break }
+        }
+        if ($jStart -lt 0) { return $null }
+        $jsonClean = ($linesOut[$jStart..($linesOut.Count - 1)] -join "`n").Trim()
+        $arr = $jsonClean | ConvertFrom-Json
+        if (-not $arr -or $arr.Count -eq 0) { return $null }
+        $rec = $arr[0]
+        if ($rec.data) { $rec = $rec.data }
+        $rid = ""
+        $rState = ""
+        $rOwner = $u
+        if ($rec.room) {
+            if ($rec.room.room_id) { $rid = [string]$rec.room.room_id }
+            if ($rec.room.state) { $rState = [string]$rec.room.state }
+            if ($rec.room.host_uin -and ([string]$rec.room.host_uin) -match '^\d{5,12}$') { $rOwner = Normalize-MwUid ([string]$rec.room.host_uin) }
+        }
+        if ((-not $rid) -and $rec.friend_info -and $rec.friend_info.roomstatus -and $rec.friend_info.roomstatus.roomid) {
+            $rid = [string]$rec.friend_info.roomstatus.roomid
+        }
+        if ($rid -match '^(\d{5,12})_') { $rOwner = Normalize-MwUid $Matches[1] }
+        elseif ($rid -match '^\d{5,12}$') { $rOwner = Normalize-MwUid $rid }
+        $isOnl = $null
+        if ($rec.friend_info -and $null -ne $rec.friend_info.online) { $isOnl = [bool]$rec.friend_info.online }
+        elseif ($null -ne $rec.online) { $isOnl = [bool]$rec.online }
+        $pList = New-Object System.Collections.Generic.List[hashtable]
+        $seenP = New-Object System.Collections.Generic.HashSet[string]
+        if ($rec.room_players) {
+            foreach ($rp in @($rec.room_players)) {
+                $ru = Normalize-MwUid ([string]$rp.uin)
+                $rn = if ($rp.nick) { ([string]$rp.nick).Trim() } elseif ($rp.name) { ([string]$rp.name).Trim() } else { "" }
+                if ($ru -and $ru.Length -ge 5 -and $seenP.Add($ru)) {
+                    $pList.Add(@{ uin = $ru; name = $rn })
+                }
+            }
+        }
+        if ($rec.friend_info -and $rec.friend_info.roomstatus -and $rec.friend_info.roomstatus.uinlist) {
+            foreach ($ruRaw in ([string]$rec.friend_info.roomstatus.uinlist -split ',')) {
+                $ru = Normalize-MwUid $ruRaw.Trim()
+                if ($ru -and $ru.Length -ge 5 -and $seenP.Add($ru)) {
+                    $pList.Add(@{ uin = $ru; name = "" })
+                }
+            }
+        }
+        $data = @{
+            ok         = $true
+            uin        = $u
+            room_id    = $rid
+            room_owner = $rOwner
+            room_state = $rState
+            online     = $isOnl
+            players    = $pList.ToArray()
+        }
+        if ($script:HeadlessUidInfoCache.Count -gt 80) { $script:HeadlessUidInfoCache.Clear() }
+        $script:HeadlessUidInfoCache[$u] = @{ ts = $nowC; data = $data }
+        return $data
+    } catch { return $null }
+}
+
 $script:LastHeadlessRosterSyncUtc = [DateTime]::MinValue
 function Sync-HeadlessRoomRoster([bool]$force = $false) {
     if (-not $script:HeadlessAiActive -or (-not [MwHeadlessAiFollower]::IsAlive())) { return }
@@ -1691,41 +1803,24 @@ function Sync-HeadlessRoomRoster([bool]$force = $false) {
     $script:LastHeadlessRosterSyncUtc = $nowR
     $ownUid = [MwHeadlessAiFollower]::GetOwner()
     if (-not $ownUid -or $ownUid -notmatch '^\d{5,}$') { return }
-    $profExe = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_profile.exe" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_profile.exe" }
-    if (-not (Test-Path $profExe)) { return }
-    try {
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $profExe
-        $psi.Arguments = "$ownUid --json"
-        $psi.WorkingDirectory = (Split-Path -Parent $profExe)
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $psi.RedirectStandardOutput = $true
-        $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
-        $pr = [System.Diagnostics.Process]::Start($psi)
-        if ($pr) {
-            $outTxt = $pr.StandardOutput.ReadToEnd()
-            $null = $pr.WaitForExit(3500)
-            if (-not $pr.HasExited) { try { $pr.Kill() } catch {} }
-            $pr.Dispose()
-            if ($outTxt -and $outTxt.Trim().StartsWith("[")) {
-                $arr = $outTxt | ConvertFrom-Json
-                if ($arr -and $arr.Count -gt 0) {
-                    $rec = $arr[0]
-                    if ($rec.room_players) {
-                        foreach ($rp in $rec.room_players) {
-                            $ru = Normalize-MwUid ([string]$rp.uin)
-                            $rn = if ($rp.nick) { ([string]$rp.nick).Trim() } elseif ($rp.name) { ([string]$rp.name).Trim() } else { "" }
-                            if ($ru -and $ru.Length -ge 5) {
-                                if ($rn) { $RecentPlayers[$ru] = $rn }
-                                elseif (-not $RecentPlayers.ContainsKey($ru)) { $RecentPlayers[$ru] = "UID_$ru" }
-                            }
-                        }
-                    }
+    $info = Resolve-HeadlessUidInfo $ownUid $force
+    if ($info -and $info.players -and $info.players.Count -gt 0) {
+        $freshRoom = @{}
+        foreach ($rp in @($info.players)) {
+            $ru = [string]$rp.uin
+            $rn = ([string]$rp.name -replace '[\|\r\n]', ' ').Trim()
+            if ($ru -and $ru.Length -ge 5) {
+                if ($rn) {
+                    $RecentPlayers[$ru] = $rn
+                    $freshRoom[$ru] = $rn
+                } else {
+                    if (-not $RecentPlayers.ContainsKey($ru)) { $RecentPlayers[$ru] = "UID_$ru" }
+                    $freshRoom[$ru] = [string]$RecentPlayers[$ru]
                 }
             }
         }
-    } catch {}
+        if ($freshRoom.Count -gt 0) { $script:HeadlessRoomPlayers = $freshRoom }
+    }
 }
 
 function Ensure-HeadlessAiFollower {
@@ -1737,20 +1832,31 @@ function Ensure-HeadlessAiFollower {
             [MwHeadlessAiFollower]::Stop()
             $script:HeadlessAiActive = $false
             $script:HeadlessRoomOwner = ""
+            Clear-HeadlessRoomState
             Write-BridgeLog "[HEADLESS-AI] Local MiniGameApp.exe active in room -> switched back to PC IPC."
         }
         return
     }
     # Drain status notifications from headless watcher
+    $sawRoomSwitch = $false
     while ($true) {
         $stRaw = [MwHeadlessAiFollower]::DequeueStatus()
         if (-not $stRaw) { break }
         Write-BridgeLog "[HEADLESS-AI] status: $stRaw"
+        if ($stRaw -match '"event"\s*:\s*"(room_changed|target_left_room)"') {
+            $sawRoomSwitch = $true
+            Clear-HeadlessRoomState
+            $script:LastHeadlessRetryUtc = [DateTime]::MinValue
+        }
     }
     if ([MwHeadlessAiFollower]::IsAlive()) {
         $script:HeadlessAiActive = $true
         $hOwn = [MwHeadlessAiFollower]::GetOwner()
         if ($hOwn) {
+            if ($script:HeadlessRoomOwner -and $script:HeadlessRoomOwner -ne $hOwn) {
+                Clear-HeadlessRoomState
+                $script:LastHeadlessRosterSyncUtc = [DateTime]::MinValue
+            }
             $script:HeadlessRoomOwner = $hOwn
             $script:RoomOwner = $hOwn
         }
@@ -1758,11 +1864,12 @@ function Ensure-HeadlessAiFollower {
         return
     }
     $script:HeadlessAiActive = $false
+    if ($sawRoomSwitch) { $script:HeadlessRoomOwner = "" }
     # Wait at least 5s after startup/last local IPC before trying headless follow
     if ((-not $HeadlessOnly) -and $script:LastLocalIpcOkUtc -ne [DateTime]::MinValue -and (($nowU - $script:LastLocalIpcOkUtc).TotalSeconds -lt 5.0) -and $script:LastLocalInRoomUtc -ne [DateTime]::MinValue -and (($nowU - $script:LastLocalInRoomUtc).TotalSeconds -lt 8.0)) {
         return
     }
-    if ($script:LastHeadlessRetryUtc -ne [DateTime]::MinValue -and (($nowU - $script:LastHeadlessRetryUtc).TotalSeconds -lt 10.0)) {
+    if ($script:LastHeadlessRetryUtc -ne [DateTime]::MinValue -and (($nowU - $script:LastHeadlessRetryUtc).TotalSeconds -lt 8.0)) {
         return
     }
     $script:LastHeadlessRetryUtc = $nowU
@@ -1770,11 +1877,19 @@ function Ensure-HeadlessAiFollower {
     if (-not (Test-Path $cwExe)) { return }
     $okH = [MwHeadlessAiFollower]::Start($cwExe, $script:HeadlessFollowUid, 12000)
     if ($okH) {
+        $newOwn = [MwHeadlessAiFollower]::GetOwner()
+        if ($script:HeadlessRoomOwner -and $script:HeadlessRoomOwner -ne $newOwn) {
+            Clear-HeadlessRoomState
+        }
         $script:HeadlessAiActive = $true
-        $script:HeadlessRoomOwner = [MwHeadlessAiFollower]::GetOwner()
-        $script:RoomOwner = $script:HeadlessRoomOwner
-        $script:IsHost = $false
-        Write-BridgeLog "[HEADLESS-AI] Connected to room of $($script:HeadlessFollowUid) (owner=$($script:HeadlessRoomOwner), rid=$([MwHeadlessAiFollower]::GetRid()), ym=$([MwHeadlessAiFollower]::GetYouMeChannel()), bot_uin=$([MwHeadlessAiFollower]::GetBotUin())) — Phone/Headless /AI READY!"
+        $script:HeadlessRoomOwner = $newOwn
+        $script:RoomOwner = $newOwn
+        if ($null -ne $script:RoleOverride) {
+            $script:IsHost = [bool]$script:RoleOverride
+        } else {
+            $script:IsHost = (Test-IsOwnerUin $newOwn)
+        }
+        Write-BridgeLog "[HEADLESS-AI] Connected to room of $($script:HeadlessFollowUid) (owner=$($script:HeadlessRoomOwner), rid=$([MwHeadlessAiFollower]::GetRid()), ym=$([MwHeadlessAiFollower]::GetYouMeChannel()), bot_uin=$([MwHeadlessAiFollower]::GetBotUin()), isHost=$($script:IsHost)) — Phone/Headless /AI READY!"
         Sync-HeadlessRoomRoster $true
     } else {
         $errH = [MwHeadlessAiFollower]::GetLastErr()
@@ -1800,7 +1915,17 @@ function Poll-HeadlessAiFollower {
             if (-not $cUin -or $cUin -eq "0" -or $cUin.Length -lt 5) { continue }
             if ($botSelf -and $cUin -eq $botSelf) { continue }
             if ([MwHeadlessAiFollower]::IsRecentSelfEcho($cTxt)) { continue }
-            if ($cUin -and $cSpk) { $RecentPlayers[$cUin] = $cSpk }
+            if ($cUin -and $cSpk) {
+                $cleanSpk = ($cSpk -replace '[\|\r\n]', ' ').Trim()
+                if ($cleanSpk) {
+                    $RecentPlayers[$cUin] = $cleanSpk
+                    $script:HeadlessRoomPlayers[$cUin] = $cleanSpk
+                }
+            }
+            $spkLbl = if ($cSpk) { $cSpk } else { "UID_$cUin" }
+            $script:HeadlessChatHistory.Add("[CHAT ${cUin}=${spkLbl}]: $cTxt")
+            if ($script:HeadlessChatHistory.Count -gt 30) { $script:HeadlessChatHistory.RemoveAt(0) }
+            $script:HeadlessChatCounts[$spkLbl] = $(if ($script:HeadlessChatCounts.ContainsKey($spkLbl)) { [int]$script:HeadlessChatCounts[$spkLbl] + 1 } else { 1 })
             if ($cTxt -match '^\s*/ai(?:\s+(.*))?$') {
                 $qPart = if ($Matches[1]) { $Matches[1].Trim() } else { "chào bạn" }
                 return @{ ok = $true; result = "$cUin`t$cSpk`t$qPart" }
@@ -3145,9 +3270,11 @@ function Get-MwProfileCard([string]$uid) {
 
             $isOnl = ($fi -and $fi.online -eq $true)
             $status = if ($isOnl) { "Online" } else { "Offline" }
+            $roomField = ""
             if ($ir.room -and $ir.room.room_id -and ([string]$ir.room.room_id) -ne "" -and ([string]$ir.room.room_id) -ne "0") {
                 $lkTxt = if ($ir.room.room_password) { "Có khóa" } else { "Không khóa" }
-                $status += " | Đang trong phòng: $($ir.room.room_id) ($lkTxt)"
+                $roomField = "$($ir.room.room_id) ($lkTxt)"
+                $status += " | Đang trong phòng: $roomField"
             }
             $country = ""
             if ($ex -and $ex.Country) { $country = [string]$ex.Country }
@@ -3196,7 +3323,7 @@ function Get-MwProfileCard([string]$uid) {
 
             $altRes = Get-AltsMatches $uid $ipStr $devId
             $data = @{
-                uid = $uid; nick = $nick; status = $status; country = $country; gender = $gender;
+                uid = $uid; nick = $nick; status = $status; online = [bool]$isOnl; room = $roomField; country = $country; gender = $gender;
                 create = $create; lastIn = $lastIn; osShort = $osShort; coin = $coin; bean = $bean;
                 coinTot = $coinTot; tree = $tree; devAcc = $devAcc; freezeAcc = $frzAcc; dl = "—";
                 fr = $fr; fans = $fans; skin = [string]$skinCnt; mood = $mood;
@@ -3270,8 +3397,11 @@ function Get-MwProfileCard([string]$uid) {
         $mood    = ($mood -replace '\s+', ' ').Trim()
         if ($mood.Length -gt 160) { $mood = $mood.Substring(0, 160) + "..." }
         $altRes  = Get-AltsMatches $uid $ipStr $devId
+        $isOnlCard = ($status -match '(?i)\bOnline\b')
+        $roomCard = ""
+        if ($status -match '(?i)trong ph[^:]*:\s*(.+)$') { $roomCard = $Matches[1].Trim() }
         $data = @{
-            uid = $uid; nick = $nick; status = $status; country = $country; gender = $gender;
+            uid = $uid; nick = $nick; status = $status; online = $isOnlCard; room = $roomCard; country = $country; gender = $gender;
             create = $create; lastIn = $lastIn; osShort = $osShort; coin = $coin; bean = $bean;
             coinTot = $coinTot; tree = $tree; devAcc = $devAcc; freezeAcc = $frzAcc; dl = $dl;
             fr = $fr; fans = $fans; skin = $skin; mood = $mood;
@@ -5105,6 +5235,7 @@ public static class MwAiVoiceRunner {
                     string ln;
                     while ((ln = p.StandardOutput.ReadLine()) != null) {
                         lock (sb) { sb.AppendLine(ln); }
+                        if (ln.StartsWith("SCAN ")) { doneEvt.Set(); break; }
                     }
                 } catch {}
                 finally { doneEvt.Set(); }
@@ -6196,7 +6327,7 @@ function Select-SafeYouMeListenerUid([string]$exePath, [string]$channelId, [stri
     }
     $voiceMap = @{}
     $rndScan = Get-MwSignedVoiceUin $channelId "ai_scan" (Get-Random -Minimum 0 -Maximum 8)
-    $scanOut = [MwAiVoiceRunner]::ScanChannel($exePath, $channelId, $rndScan, 2, 3200)
+    $scanOut = [MwAiVoiceRunner]::ScanChannel($exePath, $channelId, $rndScan, 2, 8000)
     if ($scanOut) {
         foreach ($lineS in ($scanOut -split "`r?`n")) {
             if ($lineS -match '^SCAN\s+(\[.*\])$') {
@@ -6247,6 +6378,84 @@ function Select-SafeYouMeListenerUid([string]$exePath, [string]$channelId, [stri
     return @{ uid = (Get-MwSignedVoiceUin $channelId "ai_listen" (Get-Random -Minimum 0 -Maximum 8)); isRoster = $false }
 }
 
+function Invoke-DirectScanMapRooms([string[]]$mapIds) {
+    $out = New-Object System.Collections.Generic.List[object]
+    if (-not $mapIds -or $mapIds.Count -eq 0) { return @{ ok = $false; rooms = @(); error = "empty_map_ids" } }
+    $nowTs = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $selfU = if ($OwnerUin -match '^\d{5,}$') { $OwnerUin } else { "1320892358" }
+    $urls = New-Object System.Collections.Generic.List[string]
+    $uas  = New-Object System.Collections.Generic.List[string]
+    $wids = New-Object System.Collections.Generic.List[string]
+    foreach ($wid in $mapIds) {
+        if (-not $wid) { continue }
+        $q = "cmd=get_map_room_list_show_oversea&map_type=$wid&time=$nowTs&uin=$selfU"
+        $auth = Get-Md5HexLower ($q + "f5711eb1640712de051e5aedc35329c3")
+        $urls.Add("http://openroom-vnz.miniworldgame.com:8080/server/room?$q&auth=$auth&ver=1.7.15&apdqs=1&channel=999&country=VN&language=10")
+        $uas.Add("MiniWorld/1.7.15")
+        $wids.Add([string]$wid)
+    }
+    if ($urls.Count -eq 0) { return @{ ok = $false; rooms = @(); error = "empty_urls" } }
+    $bodies = [MwFastWeb]::FetchParallel($urls.ToArray(), $uas.ToArray(), 5000)
+    $okPages = 0
+    for ($i = 0; $i -lt $bodies.Length; $i++) {
+        $raw = $bodies[$i]
+        $wid = $wids[$i]
+        if (-not $raw) { continue }
+        try {
+            $data = $raw | ConvertFrom-Json
+            if (-not $data -or ([string]$data.map_type -ne $wid)) { continue }
+            $okPages++
+            if ($data.roomlist) {
+                foreach ($item in @($data.roomlist)) {
+                    if (-not $item) { continue }
+                    $cm = if ($null -ne $item.connect_mode) { [int]$item.connect_mode } else { 0 }
+                    $pt = if ($null -ne $item.public_type) { [int]$item.public_type } else { 0 }
+                    if ($cm -ne 0 -or $pt -ne 0) { continue }
+                    $ou = if ($item.uin) { [string]$item.uin } elseif ($item.owneruin) { [string]$item.owneruin } else { "" }
+                    $on = if ($item.uname) { [string]$item.uname } elseif ($item.ownername) { [string]$item.ownername } else { "" }
+                    $rn = if ($item.room_name) { [string]$item.room_name } elseif ($item.roomname) { [string]$item.roomname } else { "" }
+                    $cp = if ($null -ne $item.cur_count) { [int]$item.cur_count } elseif ($null -ne $item.nplayers) { [int]$item.nplayers } else { 0 }
+                    $mp = if ($null -ne $item.max_count) { [int]$item.max_count } elseif ($null -ne $item.maxplayers) { [int]$item.maxplayers } else { 6 }
+                    $lk = (($null -ne $item.locked -and [int]$item.locked -ne 0) -or ($null -ne $item.passwd -and [int]$item.passwd -ne 0))
+                    $out.Add([pscustomobject]@{
+                        map_id      = $(if ($item.map_type) { [string]$item.map_type } else { $wid })
+                        owner_uin   = $ou
+                        owner_name  = $on
+                        room_name   = $rn
+                        players     = $cp
+                        max_players = $mp
+                        locked      = $lk
+                        is_cloud    = $false
+                        room_id     = ""
+                    })
+                }
+            }
+            if ($data.rent) {
+                foreach ($citem in @($data.rent)) {
+                    if (-not $citem) { continue }
+                    $rid = if ($citem.roomId) { [string]$citem.roomId } else { "" }
+                    $ulist = @()
+                    if ($citem.uinList) { $ulist = @($citem.uinList | ForEach-Object { [string]$_ }) }
+                    $ou = if ($rid -match '^(\d+)_') { $Matches[1] } elseif ($ulist.Count -gt 0) { $ulist[0] } else { "0" }
+                    $lk = (($null -ne $citem.private -and [int]$citem.private -eq 1) -or (-not [string]::IsNullOrEmpty([string]$citem.passwd_md5)))
+                    $out.Add([pscustomobject]@{
+                        map_id      = $(if ($citem.aid) { [string]$citem.aid } else { $wid })
+                        owner_uin   = $ou
+                        owner_name  = "CloudHost($ou)"
+                        room_name   = "Cloud Room"
+                        players     = $(if ($null -ne $citem.uinNum) { [int]$citem.uinNum } else { 0 })
+                        max_players = $(if ($null -ne $citem.cap) { [int]$citem.cap } else { 6 })
+                        locked      = $lk
+                        is_cloud    = $true
+                        room_id     = $rid
+                    })
+                }
+            }
+        } catch {}
+    }
+    return @{ ok = ($okPages -gt 0); rooms = $out.ToArray(); error = $(if ($okPages -gt 0) { "" } else { "direct_http_scan_failed" }) }
+}
+
 function Get-AutoOpenRoomUins([int]$needCount = 4, [string]$mode = "both", [string[]]$excludeUins = @()) {
     $res = New-Object System.Collections.Generic.List[string]
     if ($needCount -le 0) { return @() }
@@ -6263,6 +6472,9 @@ function Get-AutoOpenRoomUins([int]$needCount = 4, [string]$mode = "both", [stri
     try {
         $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
         $sr = Invoke-IpcJsonLine $reqJson 10000
+        if (-not $sr -or (-not $sr.ok)) {
+            $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
+        }
         if (-not $sr -or (-not $sr.ok)) { return @() }
         $exSet = New-Object System.Collections.Generic.HashSet[string]
         foreach ($eu in $excludeUins) {
@@ -6512,6 +6724,16 @@ function Start-AiMicBridge([string]$rawTarget = "", [string]$rawModeOrFlag = "",
                             $nru = & $normUid $ru.Trim()
                             if ($nru -and (-not $rPlayers.Contains($nru))) { $rPlayers.Add($nru) }
                         }
+                    }
+                }
+            } else {
+                $hInfo = Resolve-HeadlessUidInfo $tu
+                if ($hInfo -and $hInfo.ok) {
+                    if ($hInfo.room_id) { $rid = [string]$hInfo.room_id }
+                    if ($hInfo.room_owner) { $roomOwner = & $normUid ([string]$hInfo.room_owner) }
+                    foreach ($rp in @($hInfo.players)) {
+                        $nru = & $normUid ([string]$rp.uin)
+                        if ($nru -and (-not $rPlayers.Contains($nru))) { $rPlayers.Add($nru) }
                     }
                 }
             }
@@ -7122,6 +7344,16 @@ function Start-AiBotmic([string]$rawTarget, [string]$rawSpoof = "", [bool]$isDe 
                     }
                 }
             }
+        } else {
+            $hInfo = Resolve-HeadlessUidInfo $tgtUid
+            if ($hInfo -and $hInfo.ok) {
+                if ($hInfo.room_id) { $rid = [string]$hInfo.room_id }
+                if ($hInfo.room_owner) { $roomOwner = Normalize-MwUid ([string]$hInfo.room_owner) }
+                foreach ($rp in @($hInfo.players)) {
+                    $nru = Normalize-MwUid ([string]$rp.uin)
+                    if ($nru -and (-not $roomPlayers.Contains($nru))) { $roomPlayers.Add($nru) }
+                }
+            }
         }
     } catch {}
 
@@ -7157,7 +7389,7 @@ function Start-AiBotmic([string]$rawTarget, [string]$rawSpoof = "", [bool]$isDe 
         # Quet nhanh kenh YouMe truoc (1.5s) de tranh de trung nguoi dang bat mic/dang hat (khong bi xung dot kick qua lai!)
         $voiceMap = @{}
         $rndScan = Get-MwSignedVoiceUin $channelId "ai_scan" (Get-Random -Minimum 0 -Maximum 8)
-        $scanOut = [MwAiVoiceRunner]::ScanChannel($exePath, $channelId, $rndScan, 2, 3500)
+        $scanOut = [MwAiVoiceRunner]::ScanChannel($exePath, $channelId, $rndScan, 2, 8000)
         if ($scanOut) {
             foreach ($lineS in ($scanOut -split "`r?`n")) {
                 if ($lineS -match '^SCAN\s+(\[.*\])$') {
@@ -8387,6 +8619,16 @@ function Resolve-BridgeRoomLaunchSpec([string]$tgtUid, [string]$rosterText, [has
                     }
                 }
             }
+        } else {
+            $hInfo = Resolve-HeadlessUidInfo $tgtUid
+            if ($hInfo -and $hInfo.ok) {
+                if ($hInfo.room_id) { $rid = [string]$hInfo.room_id }
+                if ($hInfo.room_owner) { $roomOwner = & $normUid ([string]$hInfo.room_owner) }
+                foreach ($rp in @($hInfo.players)) {
+                    $nru = & $normUid ([string]$rp.uin)
+                    if ($nru -and (-not $roomPlayers.Contains($nru))) { $roomPlayers.Add($nru) }
+                }
+            }
         }
     } catch {}
 
@@ -8737,6 +8979,16 @@ function Start-AiBotchat([string]$rawTarget, [string]$rawSpoof = "", [bool]$isDe
                     }
                 }
             }
+        } else {
+            $hInfo = Resolve-HeadlessUidInfo $tgtUid
+            if ($hInfo -and $hInfo.ok) {
+                if ($hInfo.room_id) { $rid = [string]$hInfo.room_id }
+                if ($hInfo.room_owner) { $roomOwner = Normalize-MwUid ([string]$hInfo.room_owner) }
+                foreach ($rp in @($hInfo.players)) {
+                    $nru = Normalize-MwUid ([string]$rp.uin)
+                    if ($nru -and (-not $roomPlayers.Contains($nru))) { $roomPlayers.Add($nru) }
+                }
+            }
         }
     } catch {}
 
@@ -8910,14 +9162,23 @@ function Test-RemoteRoomClosedNow([string]$ownerUid) {
     try {
         $req = (@{ cmd = "query_uid"; uin = [int64]$ownerUid } | ConvertTo-Json -Compress) + "`n"
         $ir = Invoke-IpcJsonLine $req 1500
-        if (-not $ir -or (-not $ir.ok)) { return $null }
-        $isOff = ($ir.friend_info -and $null -ne $ir.friend_info.online -and $ir.friend_info.online -eq $false)
-        $rState = if ($ir.room -and $ir.room.state) { [string]$ir.room.state } else { "" }
-        $rId = if ($ir.room -and $ir.room.room_id) { [string]$ir.room.room_id } else { "" }
-        if ($isOff -or (-not $rId) -or ($rState -and $rState -ne "ingame")) {
-            return $true
+        if ($ir -and $ir.ok) {
+            $isOff = ($ir.friend_info -and $null -ne $ir.friend_info.online -and $ir.friend_info.online -eq $false)
+            $rState = if ($ir.room -and $ir.room.state) { [string]$ir.room.state } else { "" }
+            $rId = if ($ir.room -and $ir.room.room_id) { [string]$ir.room.room_id } else { "" }
+            if ($isOff -or (-not $rId) -or ($rState -and $rState -ne "ingame")) {
+                return $true
+            }
+            if ($rState -eq "ingame" -and $rId) { return $false }
+            return $null
         }
-        if ($rState -eq "ingame" -and $rId) { return $false }
+        $hInfo = Resolve-HeadlessUidInfo $ownerUid $true
+        if ($hInfo -and $hInfo.ok) {
+            if ($hInfo.online -eq $false -or (-not $hInfo.room_id) -or ($hInfo.room_state -and $hInfo.room_state -ne "ingame")) {
+                return $true
+            }
+            if ($hInfo.room_state -eq "ingame" -and $hInfo.room_id) { return $false }
+        }
     } catch {}
     return $null
 }
@@ -9193,6 +9454,9 @@ function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
     $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
     $sr = Invoke-IpcJsonLine $reqJson 12000
     if (-not $sr -or (-not $sr.ok)) {
+        $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
+    }
+    if (-not $sr -or (-not $sr.ok)) {
         $err = if ($sr -and $sr.error) { [string]$sr.error } else { "IPC/RoomService chưa sẵn sàng" }
         return @("Không quét được phòng đang mở lúc này ($err).")
     }
@@ -9291,6 +9555,9 @@ function Start-AiConnectFullRoom([string]$mode = "both", [bool]$preferFullOnly =
 
     $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
     $sr = Invoke-IpcJsonLine $reqJson 12000
+    if (-not $sr -or (-not $sr.ok)) {
+        $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
+    }
     if (-not $sr -or (-not $sr.ok)) {
         $err = if ($sr -and $sr.error) { [string]$sr.error } else { "IPC/RoomService chưa sẵn sàng" }
         return "Không quét được phòng đang mở lúc này ($err)."
@@ -10420,19 +10687,19 @@ public static class MwMusicPlayer {
 }
 
 $script:PythonExe = ""
-foreach ($pyCand in @(
-    (Join-Path $env:LOCALAPPDATA "Programs\Python\Python313\python.exe"),
-    "C:\Users\PC\AppData\Local\Programs\Python\Python313\python.exe",
-    "C:\Python313\python.exe",
-    "C:\Program Files\Python313\python.exe"
-)) {
-    if ($pyCand -and (Test-Path $pyCand)) { $script:PythonExe = $pyCand; break }
-}
+try {
+    $pyCmd = Get-Command python -ErrorAction SilentlyContinue
+    if ($pyCmd -and $pyCmd.Source -and (Test-Path $pyCmd.Source)) { $script:PythonExe = $pyCmd.Source }
+} catch {}
 if (-not $script:PythonExe) {
-    try {
-        $pyCmd = Get-Command python -ErrorAction SilentlyContinue
-        if ($pyCmd -and $pyCmd.Source) { $script:PythonExe = $pyCmd.Source }
-    } catch {}
+    foreach ($pyCand in @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python313\python.exe"),
+        "C:\Users\PC\AppData\Local\Programs\Python\Python313\python.exe",
+        "C:\Python313\python.exe",
+        "C:\Program Files\Python313\python.exe"
+    )) {
+        if ($pyCand -and (Test-Path $pyCand)) { $script:PythonExe = $pyCand; break }
+    }
 }
 $script:FfmpegDir = ""
 try {
@@ -10848,6 +11115,13 @@ function Invoke-LiveWebSearchAnswer([string]$query, [string]$callerName, [bool]$
 }
 
 function Get-ChatStats() {
+    if ($script:HeadlessAiActive) {
+        if ($script:HeadlessChatCounts.Count -gt 0) {
+            $topH = @($script:HeadlessChatCounts.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3 | ForEach-Object { "$($_.Key) ($($_.Value) tin)" })
+            if ($topH.Count -gt 0) { return "Top chat phong: $($topH -join ', ')" }
+        }
+        return "Chua co du lieu chat trong phong."
+    }
     $lua = @'
 local list = RoomInteractiveData and RoomInteractiveData.chatMsg or {}
 local cnt = {}
@@ -10872,6 +11146,14 @@ return table.concat(out, ', ')
 }
 
 function Get-RecentRoomChat() {
+    if ($script:HeadlessAiActive) {
+        if ($script:HeadlessChatHistory.Count -gt 0) {
+            $nH = $script:HeadlessChatHistory.Count
+            $stH = [Math]::Max(0, $nH - 8)
+            return (($script:HeadlessChatHistory.GetRange($stH, $nH - $stH)) -join "`n")
+        }
+        return "(khong co)"
+    }
     $lua = @'
 local list = RoomInteractiveData and RoomInteractiveData.chatMsg or {}
 local out = {}
@@ -11695,15 +11977,32 @@ function Test-ParentGoneAndShutdown {
 Write-BridgeLog "[*] Starting /AI Virtual Assistant v7 on ${IpcHost}:${IpcPort} (provider=$Provider guard=$GuardModel assistant=$($ActiveChain -join ',') owner=$OwnerUin watchParent=$WatchParentPid)..."
 $GuardSuspectRx = '(?i)(?:(?<![\p{L}\d])(?:minh|chủ phòng|chu phong|host|mày|may|óc|ngu|ngáo|ngao|đần|rác|cút|chó|lợn|heo|bò|tuất|cẩu|khuyển|láo|khốn|bẩn|dơ|thối|nhục|rẻ rách|phế|cặn|vô học|mất dạy|mất nết|sủa|câm|ngậm|biến|mẹ|bố|cha|má|đít|mông|vú|bướm|cu|ku|chim|dái|tinh trùng|dâm|nứng|đĩ|phò|lỏ|dỏm|phèn|bếu|béo|xấu|trẻ trâu)(?![\p{L}\d])|\*{4,})'
 $GuardSafeWhitelistRx = '(?i)^(?:xin\s*ch[àa]o|hello|hi|ch[àa]o\s*(?:b[ạa]n|m[ọo]i\s*ng[ưươ]i|c[ảa]\s*ph[òo]ng)?|eo\s*xtinh|xtinh\s*h[ếe]t|b[ọo]n\s*n[àa]y\s*x[ấa]u\s*t[íi]nh.*)$'
-while ($true) {
-    Test-ParentGoneAndShutdown
+$script:LocalIpcInitialized = $false
+if ($HeadlessOnly) {
+    $null = Get-AltsDbIndexed
+    Write-BridgeLog "[+] /AI assistant v7 active (HEADLESS_ONLY follow=$($script:HeadlessFollowUid))."
+} else {
     $r = Invoke-IpcEval $InitPollerLua
     if ($r -and $r.ok) {
+        $script:LocalIpcInitialized = $true
         $null = Get-AltsDbIndexed
         Write-BridgeLog "[+] /AI assistant v5 active ($($r.result))."
-        break
+    } elseif ($script:HeadlessFollowEnabled) {
+        $null = Get-AltsDbIndexed
+        Write-BridgeLog "[+] /AI assistant v7 active (HEADLESS_READY follow=$($script:HeadlessFollowUid); local MiniGameApp IPC not yet up)."
+    } else {
+        while ($true) {
+            Test-ParentGoneAndShutdown
+            $r = Invoke-IpcEval $InitPollerLua
+            if ($r -and $r.ok) {
+                $script:LocalIpcInitialized = $true
+                $null = Get-AltsDbIndexed
+                Write-BridgeLog "[+] /AI assistant v5 active ($($r.result))."
+                break
+            }
+            Start-Sleep -Milliseconds 1500
+        }
     }
-    Start-Sleep -Milliseconds 1500
 }
 
 $AdminActions = @(
@@ -12176,6 +12475,13 @@ while ($true) {
         } catch {}
     }
     if (($tickCount % 80) -eq 1) {
+        if ((-not $HeadlessOnly) -and (-not $script:LocalIpcInitialized)) {
+            $rInitLate = Invoke-IpcEval $InitPollerLua
+            if ($rInitLate -and $rInitLate.ok) {
+                $script:LocalIpcInitialized = $true
+                Write-BridgeLog "[+] Local MiniGameApp IPC attached ($($rInitLate.result))."
+            }
+        }
         $ri = Invoke-IpcEval $GetRoomInfoLua
         if ($ri -and $ri.ok -and $ri.result) {
             $riTxt = [string]$ri.result
@@ -12204,34 +12510,34 @@ while ($true) {
             if ($wasHost -ne $script:IsHost -or $wasOwner -ne $script:RoomOwner) {
                 Write-BridgeLog "[ROLE] isHost=$($script:IsHost) roomOwner='$($script:RoomOwner)' probe=$riTxt"
             }
-            # Auto-rebind LOCAL Mix-Minus voice node on room change OR auto-heal if a node exited unexpectedly
-            if ([MwAiVoiceHub]::IsActive()) {
-                $curChanNow = Get-CurrentYouMeChannel
-                $hubLocChan = [MwAiVoiceHub]::GetLocalChannelId()
-                if ($curChanNow -and $hubLocChan -and ($curChanNow -ine $hubLocChan)) {
-                    $remActive = @([MwAiVoiceHub]::GetRemoteOwners())
-                    if ($remActive.Count -gt 0) {
-                        $wasLo = [MwAiVoiceHub]::IsListenOnly()
-                        $wasSo = [MwAiVoiceHub]::IsSpeakOnly()
-                        Write-BridgeLog "[AI-MICBRIDGE] Local room YouMe changed ($hubLocChan -> $curChanNow, lo=$wasLo, so=$wasSo), auto-rebinding LOCAL..."
-                        $null = Start-AiMicBridge ($remActive -join " ") "" "" $RecentPlayers $false $wasLo $false $wasSo
-                    }
+        }
+        # Auto-rebind LOCAL Mix-Minus voice node on room change OR auto-heal if a node exited unexpectedly (works in both PC & Headless!)
+        if ([MwAiVoiceHub]::IsActive()) {
+            $curChanNow = Get-CurrentYouMeChannel
+            $hubLocChan = [MwAiVoiceHub]::GetLocalChannelId()
+            if ($curChanNow -and $hubLocChan -and ($curChanNow -ine $hubLocChan)) {
+                $remActive = @([MwAiVoiceHub]::GetRemoteOwners())
+                if ($remActive.Count -gt 0) {
+                    $wasLo = [MwAiVoiceHub]::IsListenOnly()
+                    $wasSo = [MwAiVoiceHub]::IsSpeakOnly()
+                    Write-BridgeLog "[AI-MICBRIDGE] Local room YouMe changed ($hubLocChan -> $curChanNow, lo=$wasLo, so=$wasSo), auto-rebinding LOCAL..."
+                    $null = Start-AiMicBridge ($remActive -join " ") "" "" $RecentPlayers $false $wasLo $false $wasSo
                 }
-            } elseif ($script:AiWatchRestored -and $script:AiActiveMicBridge -and ($script:AiActiveMicBridge.target -or $script:AiActiveMicBridge.targets)) {
-                $nowHeal = [DateTime]::UtcNow
-                if (-not $script:LastMicHealUtc -or ($nowHeal - $script:LastMicHealUtc).TotalSeconds -ge 15.0) {
-                    $script:LastMicHealUtc = $nowHeal
-                    $curChanHeal = Get-CurrentYouMeChannel
-                    if ($curChanHeal) {
-                        $mbHeal = if ($script:AiActiveMicBridge.targets -and $script:AiActiveMicBridge.targets.Count -gt 0) {
-                            ($script:AiActiveMicBridge.targets -join " ")
-                        } else { [string]$script:AiActiveMicBridge.target }
-                        $healLo = if ($script:AiActiveMicBridge.listenOnly) { [bool]$script:AiActiveMicBridge.listenOnly } else { $false }
-                        $healSo = if ($script:AiActiveMicBridge.speakOnly)  { [bool]$script:AiActiveMicBridge.speakOnly }  else { $false }
-                        Write-BridgeLog "[AI-MICBRIDGE] Auto-healing inactive Mix-Minus hub (lo=$healLo, so=$healSo, $mbHeal)..."
-                        $rHeal = Start-AiMicBridge $mbHeal "" "" $RecentPlayers $false $healLo $false $healSo
-                        Write-BridgeLog "[AI-MICBRIDGE] Auto-heal result: $rHeal"
-                    }
+            }
+        } elseif ($script:AiWatchRestored -and $script:AiActiveMicBridge -and ($script:AiActiveMicBridge.target -or $script:AiActiveMicBridge.targets)) {
+            $nowHeal = [DateTime]::UtcNow
+            if (-not $script:LastMicHealUtc -or ($nowHeal - $script:LastMicHealUtc).TotalSeconds -ge 15.0) {
+                $script:LastMicHealUtc = $nowHeal
+                $curChanHeal = Get-CurrentYouMeChannel
+                if ($curChanHeal) {
+                    $mbHeal = if ($script:AiActiveMicBridge.targets -and $script:AiActiveMicBridge.targets.Count -gt 0) {
+                        ($script:AiActiveMicBridge.targets -join " ")
+                    } else { [string]$script:AiActiveMicBridge.target }
+                    $healLo = if ($script:AiActiveMicBridge.listenOnly) { [bool]$script:AiActiveMicBridge.listenOnly } else { $false }
+                    $healSo = if ($script:AiActiveMicBridge.speakOnly)  { [bool]$script:AiActiveMicBridge.speakOnly }  else { $false }
+                    Write-BridgeLog "[AI-MICBRIDGE] Auto-healing inactive Mix-Minus hub (lo=$healLo, so=$healSo, $mbHeal)..."
+                    $rHeal = Start-AiMicBridge $mbHeal "" "" $RecentPlayers $false $healLo $false $healSo
+                    Write-BridgeLog "[AI-MICBRIDGE] Auto-heal result: $rHeal"
                 }
             }
         }
@@ -12263,25 +12569,40 @@ while ($true) {
         }
     }
     if (($AutoKickSet.Count -gt 0 -or $AutoKillSet.Count -gt 0) -and ($tickCount % 4 -eq 0)) {
-        $rkRes = Invoke-IpcEval $GetRosterLua
-        if ($rkRes -and $rkRes.ok -and $rkRes.result) {
-            foreach ($entry in ([string]$rkRes.result -split '\|')) {
-                $ep = $entry -split '=', 2
-                if ($ep.Length -eq 2) {
-                    $eu = Normalize-MwUid $ep[0]
-                    if (-not $eu) { continue }
-                    $RecentPlayers[$eu] = $ep[1]
-                    if ($AutoKickSet.Contains($eu) -and (-not (Test-IsOwnerUin $eu))) {
-                        $nowAk = [DateTime]::UtcNow
-                        if (-not $AutoKickLast.ContainsKey($eu) -or ($nowAk - $AutoKickLast[$eu]).TotalSeconds -ge 4.0) {
+        if ($script:HeadlessAiActive) {
+            if ($AutoKickSet.Count -gt 0) {
+                $nowAk = [DateTime]::UtcNow
+                foreach ($eu in @($AutoKickSet)) {
+                    if ($script:HeadlessRoomPlayers.ContainsKey($eu) -and (-not (Test-IsOwnerUin $eu))) {
+                        if (-not $AutoKickLast.ContainsKey($eu) -or ($nowAk - $AutoKickLast[$eu]).TotalSeconds -ge 6.0) {
                             $AutoKickLast[$eu] = $nowAk
-                            $null = Invoke-RoomAction "kick" (Get-ActiveOwnerUin) $eu "ban" ""
                             $null = Invoke-MwSendMode "kick" $eu
-                            Write-BridgeLog "[AUTOKICK] kicked $eu ($($ep[1]))"
+                            Write-BridgeLog "[AUTOKICK-HEADLESS] kicked $eu ($($script:HeadlessRoomPlayers[$eu]))"
                         }
                     }
-                    if ($AutoKillSet.Contains($eu) -and (-not (Test-IsOwnerUin $eu))) {
-                        $null = Invoke-RoomAction "kill" (Get-ActiveOwnerUin) $eu "" ""
+                }
+            }
+        } else {
+            $rkRes = Invoke-IpcEval $GetRosterLua
+            if ($rkRes -and $rkRes.ok -and $rkRes.result) {
+                foreach ($entry in ([string]$rkRes.result -split '\|')) {
+                    $ep = $entry -split '=', 2
+                    if ($ep.Length -eq 2) {
+                        $eu = Normalize-MwUid $ep[0]
+                        if (-not $eu) { continue }
+                        $RecentPlayers[$eu] = $ep[1]
+                        if ($AutoKickSet.Contains($eu) -and (-not (Test-IsOwnerUin $eu))) {
+                            $nowAk = [DateTime]::UtcNow
+                            if (-not $AutoKickLast.ContainsKey($eu) -or ($nowAk - $AutoKickLast[$eu]).TotalSeconds -ge 4.0) {
+                                $AutoKickLast[$eu] = $nowAk
+                                $null = Invoke-RoomAction "kick" (Get-ActiveOwnerUin) $eu "ban" ""
+                                $null = Invoke-MwSendMode "kick" $eu
+                                Write-BridgeLog "[AUTOKICK] kicked $eu ($($ep[1]))"
+                            }
+                        }
+                        if ($AutoKillSet.Contains($eu) -and (-not (Test-IsOwnerUin $eu))) {
+                            $null = Invoke-RoomAction "kill" (Get-ActiveOwnerUin) $eu "" ""
+                        }
                     }
                 }
             }
@@ -12376,6 +12697,9 @@ while ($true) {
                                     if ($strikes -le $GuardWarnLimit) {
                                         Write-BridgeLog "[GUARD-WARN] $gSpk ($gUin) strike $strikes/$GuardWarnLimit"
                                         $null = Send-YellowRoomChat "[Vệ sĩ AI] Nhắc nhở $gSpk ($gUin) lần ${strikes}/${GuardWarnLimit}: hạn chế $($verdict.reason), quá $GuardWarnLimit lần sẽ bị khóa chat."
+                                    } elseif ($script:HeadlessAiActive) {
+                                        Write-BridgeLog "[GUARD-HEADLESS] $gSpk ($gUin) strike $strikes (>$GuardWarnLimit): $($verdict.reason) (chat-mute requires PC host)"
+                                        $null = Send-YellowRoomChat "[Vệ sĩ AI] Cảnh báo $gSpk ($gUin) vi phạm lần ${strikes}: $($verdict.reason) (chế độ Headless không khóa mõm Lua)."
                                     } else {
                                         $mRes = Invoke-PureMuteChat $gUin $true $gSpk
                                         Write-BridgeLog "[GUARD-MUTE] $gSpk ($gUin) strike $strikes (>$GuardWarnLimit) -> $mRes (chat-only, nothing else)"
@@ -12445,10 +12769,13 @@ while ($true) {
                 $lastReply = $nowUtc
                 $rosterRes = if ($script:HeadlessAiActive) { $null } else { Invoke-IpcEval $GetRosterLua }
                 $roster = if ($rosterRes -and $rosterRes.ok) { [string]$rosterRes.result } else { "" }
-                if ((-not $roster) -and $script:HeadlessAiActive -and $RecentPlayers.Count -gt 0) {
-                    $roster = (@($RecentPlayers.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join '|')
+                if ((-not $roster) -and $script:HeadlessAiActive) {
+                    $srcMap = if ($script:HeadlessRoomPlayers.Count -gt 0) { $script:HeadlessRoomPlayers } else { $RecentPlayers }
+                    if ($srcMap.Count -gt 0) {
+                        $roster = (@($srcMap.GetEnumerator() | ForEach-Object { "$($_.Key)=$([string]$_.Value -replace '[\|\r\n]', ' ')" }) -join '|')
+                    }
                 }
-                if ($roster -match '^(\d{5,})=([^|]*)') {
+                if ((-not $script:HeadlessAiActive) -and $roster -match '^(\d{5,})=([^|]*)') {
                     $luR = Normalize-MwUid $Matches[1]
                     if ($luR -and $luR -ne $script:LocalClientUin) {
                         $script:LocalClientUin = $luR
@@ -12973,6 +13300,8 @@ while ($true) {
                     if (-not (Test-IsOwnerUin $uin)) {
                         Write-BridgeLog "[DENY] $uin tried ui_shield_off"
                         $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = $OwnerDenyMsg }
+                    } elseif ($script:HeadlessAiActive) {
+                        $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Chế độ điện thoại/Headless không chạy khiên UI Lua (chỉ có trên MiniGameApp PC)." }
                     } else {
                         $shRes = Invoke-IpcEval "if type(_mw_ui_shield)=='table' then _mw_ui_shield_strict_manual=false; _mw_ui_shield.blockCustomUi=false; _mw_ui_shield.blockGraphicsAndBoard=false; _mw_ui_shield.blockDialogsAndBox=false; _mw_ui_shield.blockTimerBanner=false; _mw_ui_shield.blockRemoteBroadcastUi=false; _mw_ui_shield.blockHudHide=false; _mw_ui_shield.blockScreenEffect=false; _mw_ui_shield.blockTipsFlood=false; _mw_ui_shield.blockLagFlood=false; _mw_ui_shield.maxBlockEditPerSec=500; _mw_ui_shield.maxWorldSpawnPerSec=200; _mw_ui_shield.maxMergeBatch=500; _mw_ui_shield.maxTasksPerSec=1000; _mw_ui_shield.maxSameTaskPerSec=200; return 'OK' else return 'ERR_NO_SHIELD' end"
                         $shOk = ($shRes -and $shRes.ok -and [string]$shRes.result -eq 'OK')
@@ -12982,6 +13311,8 @@ while ($true) {
                     if (-not (Test-IsOwnerUin $uin)) {
                         Write-BridgeLog "[DENY] $uin tried ui_shield_on"
                         $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = $OwnerDenyMsg }
+                    } elseif ($script:HeadlessAiActive) {
+                        $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Chế độ điện thoại/Headless không chạy khiên UI Lua (chỉ có trên MiniGameApp PC)." }
                     } else {
                         $shRes = Invoke-IpcEval "if type(_mw_ui_shield)=='table' then _mw_ui_shield_strict_manual=true; _mw_ui_shield.blockCustomUi=true; _mw_ui_shield.blockGraphicsAndBoard=true; _mw_ui_shield.blockDialogsAndBox=true; _mw_ui_shield.blockTimerBanner=true; _mw_ui_shield.blockRemoteBroadcastUi=true; _mw_ui_shield.blockHudHide=true; _mw_ui_shield.blockScreenEffect=true; _mw_ui_shield.blockTipsFlood=true; _mw_ui_shield.blockLagFlood=true; _mw_ui_shield.maxBlockEditPerSec=6; _mw_ui_shield.maxWorldSpawnPerSec=5; _mw_ui_shield.maxMergeBatch=30; _mw_ui_shield.maxTasksPerSec=90; _mw_ui_shield.maxSameTaskPerSec=10; return 'OK' else return 'ERR_NO_SHIELD' end"
                         $shOk = ($shRes -and $shRes.ok -and [string]$shRes.result -eq 'OK')
@@ -13223,7 +13554,6 @@ while ($true) {
                         Write-BridgeLog "[MW_ALTS] check_alts $tUid -> $($replyLines[0])"
                     }
                 } elseif ($act -eq "micwho") {
-                    $vres = Invoke-IpcEval $GetVoiceLua
                     $nameMap = @{}
                     foreach ($en in ($roster -split '\|')) {
                         $epn = $en -split '=', 2
@@ -13231,17 +13561,51 @@ while ($true) {
                     }
                     $activeMic = New-Object System.Collections.Generic.List[string]
                     $idleMic   = New-Object System.Collections.Generic.List[string]
+                    $vres = if ($script:HeadlessAiActive) { $null } else { Invoke-IpcEval $GetVoiceLua }
                     $vtxt = if ($vres -and $vres.ok -and $vres.result) { [string]$vres.result } else { "" }
-                    foreach ($ve in ($vtxt -split '\|')) {
-                        if (-not $ve) { continue }
-                        $vp = $ve -split '=', 2
-                        if ($vp.Length -ne 2) { continue }
-                        $vu = Normalize-MwUid $vp[0]
-                        $vv = 0
-                        [void][int]::TryParse($vp[1].Trim(), [ref]$vv)
-                        $vnm = if ($nameMap.ContainsKey($vu)) { $nameMap[$vu] } elseif ($RecentPlayers.ContainsKey($vu)) { $RecentPlayers[$vu] } else { $vu }
-                        if ($vv -ge 2) { $activeMic.Add("$vnm($vu)") }
-                        elseif ($vv -eq 1) { $idleMic.Add("$vnm($vu)") }
+                    if ($vtxt) {
+                        foreach ($ve in ($vtxt -split '\|')) {
+                            if (-not $ve) { continue }
+                            $vp = $ve -split '=', 2
+                            if ($vp.Length -ne 2) { continue }
+                            $vu = Normalize-MwUid $vp[0]
+                            $vv = 0
+                            [void][int]::TryParse($vp[1].Trim(), [ref]$vv)
+                            $vnm = if ($nameMap.ContainsKey($vu)) { $nameMap[$vu] } elseif ($RecentPlayers.ContainsKey($vu)) { $RecentPlayers[$vu] } else { $vu }
+                            if ($vv -ge 2) { $activeMic.Add("$vnm($vu)") }
+                            elseif ($vv -eq 1) { $idleMic.Add("$vnm($vu)") }
+                        }
+                    } else {
+                        # Headless YouMe scan fallback via mw_voice_relay.exe / mw_voice.exe
+                        $ymChM = Get-CurrentYouMeChannel
+                        $vExeM = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_voice_relay.exe" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_voice_relay.exe" }
+                        if (-not (Test-Path $vExeM)) { $vExeM = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_voice.exe" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_voice.exe" } }
+                        if ($ymChM -and (Test-Path $vExeM)) {
+                            $scanUidM = Get-MwSignedVoiceUin $ymChM "ai_scan" (Get-Random -Minimum 0 -Maximum 8)
+                            $scanOutM = [MwAiVoiceRunner]::ScanChannel($vExeM, $ymChM, $scanUidM, 2, 8000)
+                            if ($scanOutM) {
+                                foreach ($lineM in ($scanOutM -split "`r?`n")) {
+                                    if ($lineM -match '^SCAN\s+(\[.*\])$') {
+                                        try {
+                                            $sArrM = $Matches[1] | ConvertFrom-Json
+                                            foreach ($sm in @($sArrM)) {
+                                                if (-not $sm -or -not $sm.uid) { continue }
+                                                $vu = Normalize-MwUid ([string]$sm.uid)
+                                                if (-not ($vu -match '^\d{5,10}$')) { continue }
+                                                $vuNum = [int64]$vu
+                                                if ($vuNum -ge 1338000000 -and $vuNum -le 1339999999) { continue }
+                                                $vnm = if ($nameMap.ContainsKey($vu)) { $nameMap[$vu] } elseif ($RecentPlayers.ContainsKey($vu)) { $RecentPlayers[$vu] } else { $vu }
+                                                if ([int]$sm.mic -ge 1 -or [int]$sm.talk -ge 1) {
+                                                    $activeMic.Add("$vnm($vu)")
+                                                } else {
+                                                    $idleMic.Add("$vnm($vu)")
+                                                }
+                                            }
+                                        } catch {}
+                                    }
+                                }
+                            }
+                        }
                     }
                     $partsMic = New-Object System.Collections.Generic.List[string]
                     if ($activeMic.Count -gt 0) { $partsMic.Add("Đang mở mic ($($activeMic.Count)): " + ($activeMic -join ", ")) }
@@ -13259,14 +13623,18 @@ while ($true) {
                     $st = if ($GuardEnabled) { "DANG BAT (chi khoa chat khi chui qua $GuardWarnLimit lan, khong kick/khoa loa/di chuyen)" } else { "DANG TAT" }
                     $replyLines = @("[Ve si AI] Trang thai: $st.")
                 } elseif ($act -eq "anti_map_status") {
-                    $amR = Invoke-IpcCmd @{ cmd = "lua_eval"; code = "local on = (_G._mw_anti_map_v2_on ~= false) and (_G._mw_anti_link_on ~= false); local st = _G._mw_anti_map_stats or {total=0,kicked=0}; local ls = _G._mw_anti_link_stats or {total=0}; local wc = tonumber(_G._mw_anti_map_last_wraps or 0) or 0; return (on and 'ON' or 'OFF') .. '|' .. tostring(wc) .. '|' .. tostring(st.total or 0) .. '|' .. tostring(st.kicked or 0) .. '|' .. tostring(ls.total or 0)" }
-                    $amRaw = if ($amR -and $amR.result) { [string]$amR.result } else { "" }
-                    $amP = $amRaw -split '\|'
-                    if ($amP.Count -ge 5) {
-                        $stTxt = if ($amP[0] -eq "ON") { "ĐANG BẬT" } else { "ĐANG TẮT" }
-                        $replyLines = @("Anti Chuyển Map v2: $stTxt ($($amP[1]) lớp hook | đã chặn $($amP[2]) gói map, $($amP[4]) gói nối phòng | tự đá $($amP[3]) kẻ kéo).")
+                    if ($script:HeadlessAiActive) {
+                        $replyLines = @("Chế độ điện thoại/Headless không chạy Anti Chuyển Map Lua (chỉ có khi chơi trên MiniGameApp PC).")
                     } else {
-                        $replyLines = @("Không đọc được trạng thái Anti Chuyển Map từ game.")
+                        $amR = Invoke-IpcCmd @{ cmd = "lua_eval"; code = "local on = (_G._mw_anti_map_v2_on ~= false) and (_G._mw_anti_link_on ~= false); local st = _G._mw_anti_map_stats or {total=0,kicked=0}; local ls = _G._mw_anti_link_stats or {total=0}; local wc = tonumber(_G._mw_anti_map_last_wraps or 0) or 0; return (on and 'ON' or 'OFF') .. '|' .. tostring(wc) .. '|' .. tostring(st.total or 0) .. '|' .. tostring(st.kicked or 0) .. '|' .. tostring(ls.total or 0)" }
+                        $amRaw = if ($amR -and $amR.result) { [string]$amR.result } else { "" }
+                        $amP = $amRaw -split '\|'
+                        if ($amP.Count -ge 5) {
+                            $stTxt = if ($amP[0] -eq "ON") { "ĐANG BẬT" } else { "ĐANG TẮT" }
+                            $replyLines = @("Anti Chuyển Map v2: $stTxt ($($amP[1]) lớp hook | đã chặn $($amP[2]) gói map, $($amP[4]) gói nối phòng | tự đá $($amP[3]) kẻ kéo).")
+                        } else {
+                            $replyLines = @("Không đọc được trạng thái Anti Chuyển Map từ game.")
+                        }
                     }
                 } elseif ($act -eq "autokick_list") {
                     if ($AutoKickSet.Count -eq 0) { $replyLines = @("Danh sach autokick dang trong.") }
@@ -13379,14 +13747,24 @@ while ($true) {
                         $replyLines = @("Hai~ Em tắt bảo vệ phòng cho Onii-chan rồi ạ~")
                         Write-BridgeLog "[GUARD] OFF"
                     } elseif ($act -eq "anti_map_on") {
-                        $amR = Invoke-IpcCmd @{ cmd = "lua_eval"; code = "_G._mw_anti_map_v2_on = true; _G._mw_anti_link_on = true; local c = _G._mw_anti_map_v2_ensure and _G._mw_anti_map_v2_ensure() or 0; return tostring(c)" }
-                        $wc = if ($amR -and $amR.result) { [string]$amR.result } else { "68" }
-                        $replyLines = @("Hai~ Em bật Anti Chuyển Map v2 ($wc lớp chặn, tự đá kẻ kéo map) bảo vệ Onii-chan rồi nha~")
-                        Write-BridgeLog "[ANTI-MAP] ON wraps=$wc"
+                        if ($script:HeadlessAiActive) {
+                            $execFailed = $true
+                            $replyLines = @("Chế độ điện thoại/Headless không chạy Anti Chuyển Map Lua (chỉ dùng khi chơi trên MiniGameApp PC).")
+                        } else {
+                            $amR = Invoke-IpcCmd @{ cmd = "lua_eval"; code = "_G._mw_anti_map_v2_on = true; _G._mw_anti_link_on = true; local c = _G._mw_anti_map_v2_ensure and _G._mw_anti_map_v2_ensure() or 0; return tostring(c)" }
+                            $wc = if ($amR -and $amR.result) { [string]$amR.result } else { "68" }
+                            $replyLines = @("Hai~ Em bật Anti Chuyển Map v2 ($wc lớp chặn, tự đá kẻ kéo map) bảo vệ Onii-chan rồi nha~")
+                            Write-BridgeLog "[ANTI-MAP] ON wraps=$wc"
+                        }
                     } elseif ($act -eq "anti_map_off") {
-                        $null = Invoke-IpcCmd @{ cmd = "lua_eval"; code = "_G._mw_anti_map_v2_on = false; _G._mw_anti_link_on = false; if type(_G._msr_taskblock) == 'table' then _G._msr_taskblock[10112] = nil end; return 'off'" }
-                        $replyLines = @("Hai~ Em tạm tắt Anti Chuyển Map v2 cho Onii-chan rồi ạ~")
-                        Write-BridgeLog "[ANTI-MAP] OFF"
+                        if ($script:HeadlessAiActive) {
+                            $execFailed = $true
+                            $replyLines = @("Chế độ điện thoại/Headless không chạy Anti Chuyển Map Lua (chỉ dùng khi chơi trên MiniGameApp PC).")
+                        } else {
+                            $null = Invoke-IpcCmd @{ cmd = "lua_eval"; code = "_G._mw_anti_map_v2_on = false; _G._mw_anti_link_on = false; if type(_G._msr_taskblock) == 'table' then _G._msr_taskblock[10112] = nil end; return 'off'" }
+                            $replyLines = @("Hai~ Em tạm tắt Anti Chuyển Map v2 cho Onii-chan rồi ạ~")
+                            Write-BridgeLog "[ANTI-MAP] OFF"
+                        }
                     } elseif ($act -eq "chatma") {
                         $cmRaw = if ($plan.arg) { [string]$plan.arg } else { "" }
                         $cmMsg = Invoke-AiChatma $cmRaw $roster $RecentPlayers
@@ -13485,27 +13863,37 @@ while ($true) {
                     } elseif ($act -eq "say") {
                         $replyLines = @(if ($plan.arg) { $plan.arg } else { $plan.reply })
                     } elseif ($act -in @("botlag","crashmap")) {
-                        $secs = if ($plan.arg2 -match '^\d+$') { [Math]::Min(120, [Math]::Max(1, [int]$plan.arg2)) } else { 10 }
-                        $mob  = if ($plan.arg -match '^\d+$') { $plan.arg } else { "3400" }
-                        $tgt  = if ($plan.target -and $plan.target -ne "0" -and $plan.target -match '^\d+$') { $plan.target } else { "others" }
-                        $per  = if ($act -eq "crashmap") { 80 } else { 20 }
-                        $script:Flood = @{ until = (Get-Date).AddSeconds($secs); secs = $secs; target = $tgt; mob = $mob; per = $per }
-                        $replyLines = @("Đã bật chế độ xử lý phòng thành công.")
-                        Write-BridgeLog "[FLOOD] start ${secs}s target=$tgt mob=$mob per=$per"
+                        if ($script:HeadlessAiActive) {
+                            $execFailed = $true
+                            $replyLines = @("Chế độ điện thoại/Headless không chạy lệnh $act Lua (dùng ?botlag trên Discord hoặc chơi trên MiniGameApp PC).")
+                        } else {
+                            $secs = if ($plan.arg2 -match '^\d+$') { [Math]::Min(120, [Math]::Max(1, [int]$plan.arg2)) } else { 10 }
+                            $mob  = if ($plan.arg -match '^\d+$') { $plan.arg } else { "3400" }
+                            $tgt  = if ($plan.target -and $plan.target -ne "0" -and $plan.target -match '^\d+$') { $plan.target } else { "others" }
+                            $per  = if ($act -eq "crashmap") { 80 } else { 20 }
+                            $script:Flood = @{ until = (Get-Date).AddSeconds($secs); secs = $secs; target = $tgt; mob = $mob; per = $per }
+                            $replyLines = @("Đã bật chế độ xử lý phòng thành công.")
+                            Write-BridgeLog "[FLOOD] start ${secs}s target=$tgt mob=$mob per=$per"
+                        }
                     } elseif ($act -eq "stoplag") {
                         $script:Flood = $null
                         $replyLines = @("Đã tắt thành công.")
                         Write-BridgeLog "[FLOOD] stop"
                     } elseif ($act -eq "xoanguoi") {
-                        $xr = Invoke-RoomAction "kick" $uin "others" "ban" ""
-                        $xs = if ($xr -and $xr.result) { [string]$xr.result } else { "ERR_IPC" }
-                        if ($xs -match '^ERR' -or $xs -match ':0$') {
+                        if ($script:HeadlessAiActive) {
                             $execFailed = $true
-                            $replyLines = @("Không tìm thấy người nào trong phòng để dọn.")
+                            $replyLines = @("Chế độ điện thoại/Headless không chạy lệnh xóa người Lua hàng loạt (dùng /AI kick <tên/UID> để đá từng người).")
                         } else {
-                            $replyLines = @("Đã dọn phòng thành công.")
+                            $xr = Invoke-RoomAction "kick" $uin "others" "ban" ""
+                            $xs = if ($xr -and $xr.result) { [string]$xr.result } else { "ERR_IPC" }
+                            if ($xs -match '^ERR' -or $xs -match ':0$') {
+                                $execFailed = $true
+                                $replyLines = @("Không tìm thấy người nào trong phòng để dọn.")
+                            } else {
+                                $replyLines = @("Đã dọn phòng thành công.")
+                            }
+                            Write-BridgeLog "[XOANGUOI] $xs"
                         }
-                        Write-BridgeLog "[XOANGUOI] $xs"
                     } elseif ($act -eq "toichuphong") {
                         $script:RoleOverride = $true
                         $script:IsHost = $true
@@ -13521,6 +13909,10 @@ while ($true) {
                         Write-BridgeLog "[ROLE] chan $act (che do khach thu cong)"
                         $replyLines = @("Dang o che do khach (da tat lenh quan tri). Go 'toi la chu phong' de bat lai.")
                     } elseif ($act -in @("miclock","micunlock")) {
+                        if ($script:HeadlessAiActive) {
+                            $execFailed = $true
+                            $replyLines = @("Chế độ điện thoại/Headless không chạy khóa/mở mic trong phòng (cần MiniGameApp PC); dùng /AI ai mic, /AI kick, /AI nhac, /AI noimic, /AI noichat.")
+                        } else {
                         $mode = if ($act -eq "miclock") { "mute_mic" } else { "open_mic" }
                         if (-not $script:MicTargets) { $script:MicTargets = @{} }
                         $spec = if ($plan.target) { ([string]$plan.target).Trim() } else { "" }
@@ -13598,6 +13990,7 @@ while ($true) {
                                 $replyLines = if ($act -eq "miclock") { @("Đã bật khóa mic thành công ($cntM người).") } else { @("Đã tắt khóa mic thành công ($cntM người).") }
                             }
                             Write-BridgeLog "[MICLOCK] $act -> $cntM/$($victims.Count) nguoi ($scopeTxt)"
+                        }
                         }
                     } elseif ($act -eq "music_play") {
                         $mVol = if ($plan.arg2 -match '^\d{1,3}$') { [int]$plan.arg2 } else { 80 }
@@ -13677,14 +14070,19 @@ while ($true) {
                         $null = Send-RawRoomChat ($rb -join ' ')
                         $replyLines = @()
                     } elseif ($act -eq "autokill_add") {
-                        $tUid = Resolve-TargetUid $plan.target $roster $RecentPlayers
-                        if ($tUid -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $tUid))) {
-                            $null = $AutoKillSet.Add($tUid)
-                            $null = Invoke-RoomAction "kill" $uin $tUid "" ""
-                            Write-BridgeLog "[AUTOKILL] added $tUid"
-                        } else {
+                        if ($script:HeadlessAiActive) {
                             $execFailed = $true
-                            $replyLines = @("Khong tim thay muc tieu hop le de bat autokill.")
+                            $replyLines = @("Chế độ điện thoại/Headless không chạy autokill Lua (dùng /AI autokick <tên/UID> hoặc chơi trên MiniGameApp PC).")
+                        } else {
+                            $tUid = Resolve-TargetUid $plan.target $roster $RecentPlayers
+                            if ($tUid -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $tUid))) {
+                                $null = $AutoKillSet.Add($tUid)
+                                $null = Invoke-RoomAction "kill" $uin $tUid "" ""
+                                Write-BridgeLog "[AUTOKILL] added $tUid"
+                            } else {
+                                $execFailed = $true
+                                $replyLines = @("Khong tim thay muc tieu hop le de bat autokill.")
+                            }
                         }
                     } elseif ($act -eq "autokill_del") {
                         if ($plan.target -eq "all") { $AutoKillSet.Clear() }
@@ -13706,7 +14104,7 @@ while ($true) {
                         $tUid = Resolve-TargetUid $plan.target $roster $RecentPlayers
                         if ($tUid -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $tUid))) {
                             $null = $AutoKickSet.Add($tUid)
-                            $null = Invoke-RoomAction "kick" $uin $tUid "ban" ""
+                            if (-not $script:HeadlessAiActive) { $null = Invoke-RoomAction "kick" $uin $tUid "ban" "" }
                             $null = Invoke-MwSendMode "kick" $tUid
                             Write-BridgeLog "[AUTOKICK] added $tUid"
                         } else {
@@ -13738,25 +14136,36 @@ while ($true) {
                             $replyLines = @("Không tìm thấy mw_cloud_keeper.exe.")
                         }
                     } elseif ($act -eq "leave_room") {
-                        $null = Invoke-IpcCmd @{ cmd = "leave_room" }
-                        Write-BridgeLog "[ROOM] leave_room"
+                        if ($script:HeadlessAiActive) {
+                            $execFailed = $true
+                            $replyLines = @("Chế độ điện thoại/Headless không điều khiển thoát phòng trên client (hãy tự thoát trên máy).")
+                        } else {
+                            $null = Invoke-IpcCmd @{ cmd = "leave_room" }
+                            Write-BridgeLog "[ROOM] leave_room"
+                        }
                     } elseif ($act -eq "kick") {
                         $tNorm = if ($plan.target -in @("all","others")) { $plan.target } else { Resolve-TargetUid $plan.target $roster $RecentPlayers }
                         if (-not $tNorm -or (Test-IsOwnerUin $tNorm)) {
                             $execFailed = $true
                             $replyLines = @("Khong tim thay muc tieu hop le de kick.")
+                        } elseif ($script:HeadlessAiActive -and ($tNorm -in @("all","others"))) {
+                            $execFailed = $true
+                            $replyLines = @("Chế độ điện thoại/Headless chỉ kick từng người qua UID/tên (VD: /AI kick <tên/UID>).")
                         } else {
-                            $execRes = Invoke-RoomAction "kick" $uin $tNorm $plan.arg $plan.arg2
-                            $luaStr = if ($execRes -and $execRes.result) { [string]$execRes.result } else { "ERR_IPC" }
+                            $execRes = if ($script:HeadlessAiActive) { $null } else { Invoke-RoomAction "kick" $uin $tNorm $plan.arg $plan.arg2 }
+                            $luaStr = if ($execRes -and $execRes.result) { [string]$execRes.result } else { $(if ($script:HeadlessAiActive) { "skip_headless" } else { "ERR_IPC" }) }
                             $mwRes = if ($tNorm -match '^\d{5,}$') { Invoke-MwSendMode "kick" $tNorm } else { "skip" }
                             Write-BridgeLog "[EXEC] action=kick target=$tNorm arg=$($plan.arg) -> lua=$luaStr mw=$mwRes"
-                            if (($luaStr -eq "OK_KICK:0" -or $luaStr -match '^ERR') -and ($mwRes -eq "skip" -or $mwRes -match '^ERR')) {
+                            if (($luaStr -eq "OK_KICK:0" -or $luaStr -match '^ERR' -or $luaStr -eq "skip_headless") -and ($mwRes -eq "skip" -or $mwRes -match '^ERR')) {
                                 $execFailed = $true
-                                $replyLines = @("Không tìm thấy mục tiêu trong phòng.")
+                                $replyLines = @("Không đá được mục tiêu lúc này ($mwRes).")
                             }
                         }
                     } elseif ($act -in @("mute_chat","unmute_chat")) {
-                        if ($act -eq "unmute_chat" -and ($plan.target -in @("all","others","tat ca","het"))) {
+                        if ($script:HeadlessAiActive) {
+                            $execFailed = $true
+                            $replyLines = @("Chế độ điện thoại/Headless không chạy khóa/mở chat Lua (chỉ có trên MiniGameApp PC).")
+                        } elseif ($act -eq "unmute_chat" -and ($plan.target -in @("all","others","tat ca","het"))) {
                             $allMuted = Get-MutedChatUids
                             if ($allMuted.Count -gt 0) {
                                 $uCnt = 0
@@ -13800,19 +14209,24 @@ while ($true) {
                             }
                         }
                     } elseif ($act -in @("mute_mic","unmute_mic")) {
-                        $modeMap = @{ mute_mic = "mute_mic"; unmute_mic = "open_mic" }
-                        $mName = $modeMap[$act]
-                        $tUid = Resolve-TargetUid $plan.target $roster $RecentPlayers
-                        if ($tUid -and (-not (Test-IsOwnerUin $tUid))) {
-                            $execOut = Invoke-MwSendMode $mName $tUid
-                            Write-BridgeLog "[MW_SEND] $mName $tUid -> $execOut"
-                            if ($execOut -match '^ERR') {
-                                $execFailed = $true
-                                $replyLines = @("Thực hiện chưa thành công.")
-                            }
-                        } else {
+                        if ($script:HeadlessAiActive) {
                             $execFailed = $true
-                            $replyLines = @("Không tìm thấy mục tiêu hợp lệ để thực hiện $act.")
+                            $replyLines = @("Chế độ điện thoại/Headless không chạy khóa/mở mic trong phòng (cần MiniGameApp PC).")
+                        } else {
+                            $modeMap = @{ mute_mic = "mute_mic"; unmute_mic = "open_mic" }
+                            $mName = $modeMap[$act]
+                            $tUid = Resolve-TargetUid $plan.target $roster $RecentPlayers
+                            if ($tUid -and (-not (Test-IsOwnerUin $tUid))) {
+                                $execOut = Invoke-MwSendMode $mName $tUid
+                                Write-BridgeLog "[MW_SEND] $mName $tUid -> $execOut"
+                                if ($execOut -match '^ERR') {
+                                    $execFailed = $true
+                                    $replyLines = @("Thực hiện chưa thành công.")
+                                }
+                            } else {
+                                $execFailed = $true
+                                $replyLines = @("Không tìm thấy mục tiêu hợp lệ để thực hiện $act.")
+                            }
                         }
                     } else {
                         $resolvedTgt = if ($plan.target -and $plan.target -notin @("0","all","others") -and $plan.target -notmatch '^\d{5,}$') {
@@ -13869,7 +14283,9 @@ while ($true) {
                                 $ru = Resolve-TargetUid $step.target $roster $RecentPlayers
                                 if ($ru) { $ru } else { $step.target }
                             } else { $step.target }
-                            if ($sAct -in @("mute_chat","unmute_chat")) {
+                            if ($script:HeadlessAiActive -and ($sAct -in @("mute_chat","unmute_chat","mute_mic","unmute_mic","miclock","micunlock","xoanguoi","botlag","crashmap","autokill_add","leave_room","anti_map_on","anti_map_off"))) {
+                                Write-BridgeLog "[CHAIN #$si] skipped PC-only $sAct in headless mode"
+                            } elseif ($sAct -in @("mute_chat","unmute_chat")) {
                                 if ($sTgt -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $sTgt))) {
                                     $fbN = if ($RecentPlayers.ContainsKey($sTgt)) { [string]$RecentPlayers[$sTgt] } else { "" }
                                     $mo = Invoke-PureMuteChat $sTgt ($sAct -eq "mute_chat") $fbN
@@ -13944,14 +14360,14 @@ while ($true) {
                                 Write-BridgeLog "[CHAIN #$si] start_cloud"
                             } elseif ($sAct -eq "kick") {
                                 if ($sTgt -and (-not (Test-IsOwnerUin $sTgt))) {
-                                    $kr = Invoke-RoomAction "kick" $uin $sTgt $step.arg $step.arg2
+                                    $kr = if ($script:HeadlessAiActive) { $null } else { Invoke-RoomAction "kick" $uin $sTgt $step.arg $step.arg2 }
                                     if ($sTgt -match '^\d{5,}$') { $null = Invoke-MwSendMode "kick" $sTgt }
-                                    Write-BridgeLog "[CHAIN #$si] kick $sTgt -> $($kr.result)"
+                                    Write-BridgeLog "[CHAIN #$si] kick $sTgt -> $(if($kr){$kr.result}else{'headless_cp'})"
                                 }
                             } elseif ($sAct -eq "autokick_add") {
                                 if ($sTgt -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $sTgt))) {
                                     $null = $AutoKickSet.Add($sTgt)
-                                    $null = Invoke-RoomAction "kick" $uin $sTgt "ban" ""
+                                    if (-not $script:HeadlessAiActive) { $null = Invoke-RoomAction "kick" $uin $sTgt "ban" "" }
                                     $null = Invoke-MwSendMode "kick" $sTgt
                                     Write-BridgeLog "[CHAIN #$si] autokick_add $sTgt"
                                 }
@@ -13959,7 +14375,7 @@ while ($true) {
                                 if ($sTgt -eq "all") { $AutoKickSet.Clear() } elseif ($sTgt) { $null = $AutoKickSet.Remove($sTgt) }
                                 Write-BridgeLog "[CHAIN #$si] autokick_del $sTgt"
                             } elseif ($sAct -eq "autokill_add") {
-                                if ($sTgt -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $sTgt))) {
+                                if ((-not $script:HeadlessAiActive) -and $sTgt -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $sTgt))) {
                                     $null = $AutoKillSet.Add($sTgt)
                                     $null = Invoke-RoomAction "kill" $uin $sTgt "" ""
                                     Write-BridgeLog "[CHAIN #$si] autokill_add $sTgt"
@@ -13993,7 +14409,7 @@ while ($true) {
                                 $null = Start-AiRoomMusic ([string]$step.arg) $mVolC $true
                                 Write-BridgeLog "[CHAIN #$si] music_play $($step.arg)"
                             } elseif ($sAct -eq "leave_room") {
-                                $null = Invoke-IpcCmd @{ cmd = "leave_room" }
+                                if (-not $script:HeadlessAiActive) { $null = Invoke-IpcCmd @{ cmd = "leave_room" } }
                                 Write-BridgeLog "[CHAIN #$si] leave_room"
                             } elseif ($sAct -eq "say") {
                                 if ($step.arg) { $null = Send-YellowRoomChat ([string]$step.arg) }
@@ -14003,6 +14419,8 @@ while ($true) {
                                 $colonC = [Text.Encoding]::UTF8.GetString([byte[]]@(0xEF,0xBC,0x9A))
                                 $null = Send-RawRoomChat ("#L" + $fNameC + "#n" + $colonC + "#n#cffffff" + [string]$step.arg)
                                 Write-BridgeLog "[CHAIN #$si] fake_chat $fNameC"
+                            } elseif ($script:HeadlessAiActive) {
+                                Write-BridgeLog "[CHAIN #$si] skipped Lua-only $sAct in headless mode"
                             } else {
                                 $sr2 = Invoke-RoomAction $sAct $uin $sTgt $step.arg $step.arg2
                                 Write-BridgeLog "[CHAIN #$si] $sAct target=$sTgt arg=$($step.arg) arg2=$($step.arg2) -> $($sr2.result)"
