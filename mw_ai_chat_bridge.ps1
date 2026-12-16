@@ -10904,6 +10904,7 @@ return ch
 }
 
 $script:MusicDirs = @(
+    (Join-Path $script:BridgeDir "music"),
     (Join-Path $env:USERPROFILE "Downloads"),
     (Join-Path $env:USERPROFILE "Music")
 )
