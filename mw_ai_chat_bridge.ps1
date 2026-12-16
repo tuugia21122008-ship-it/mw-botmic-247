@@ -1453,6 +1453,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -1469,6 +1470,7 @@ public static class MwHeadlessAiFollower {
     private static string ReadyJson = "";
     private static string BotUin = "";
     private static string RoomOwner = "";
+    private static string RoomRid = "";
     private static string LastErr = "";
     private static int ReqSeq = 0;
 
@@ -1515,7 +1517,28 @@ public static class MwHeadlessAiFollower {
 
     public static string GetBotUin() { lock (Sync) { return BotUin ?? ""; } }
     public static string GetOwner()  { lock (Sync) { return RoomOwner ?? ""; } }
+    public static string GetRid()    { lock (Sync) { return RoomRid ?? ""; } }
     public static string GetLastErr(){ lock (Sync) { return LastErr ?? ""; } }
+
+    public static string GetYouMeChannel() {
+        string own, rid;
+        lock (Sync) {
+            if (!ReadyFlag) return "";
+            own = RoomOwner ?? "";
+            rid = RoomRid ?? "";
+        }
+        const string suffix = "_229546948ed9bc3008943cfed67b91e7";
+        if (!string.IsNullOrEmpty(rid) && rid.IndexOf('_') >= 0) {
+            using (var md5 = MD5.Create()) {
+                byte[] h = md5.ComputeHash(Encoding.UTF8.GetBytes(rid));
+                var sb = new StringBuilder(32);
+                for (int i = 0; i < h.Length; i++) sb.Append(h[i].ToString("x2"));
+                return sb.ToString() + suffix;
+            }
+        }
+        if (!string.IsNullOrEmpty(own) && own != "0") return own + suffix;
+        return "";
+    }
 
     public static void Stop() {
         Process p = null;
@@ -1527,6 +1550,7 @@ public static class MwHeadlessAiFollower {
             ReadyJson = "";
             BotUin = "";
             RoomOwner = "";
+            RoomRid = "";
         }
         try { if (w != null) { w.WriteLine("QUIT"); w.Flush(); w.Close(); } } catch {}
         try {
@@ -1581,10 +1605,12 @@ public static class MwHeadlessAiFollower {
                         string j = line.Substring(6).Trim();
                         var mBot = Regex.Match(j, "\"bot_uin\"\\s*:\\s*\"?(\\d+)\"?");
                         var mOwn = Regex.Match(j, "\"owner\"\\s*:\\s*\"?(\\d+)\"?");
+                        var mRid = Regex.Match(j, "\"rid\"\\s*:\\s*\"([^\"]*)\"");
                         lock (Sync) {
                             ReadyJson = j;
                             if (mBot.Success) BotUin = mBot.Groups[1].Value;
                             if (mOwn.Success) RoomOwner = mOwn.Groups[1].Value;
+                            if (mRid.Success) RoomRid = mRid.Groups[1].Value;
                             ReadyAtUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                             ReadyFlag = true;
                         }
@@ -1657,6 +1683,51 @@ public static class MwHeadlessAiFollower {
 "@ -ErrorAction Stop
 }
 
+$script:LastHeadlessRosterSyncUtc = [DateTime]::MinValue
+function Sync-HeadlessRoomRoster([bool]$force = $false) {
+    if (-not $script:HeadlessAiActive -or (-not [MwHeadlessAiFollower]::IsAlive())) { return }
+    $nowR = [DateTime]::UtcNow
+    if ((-not $force) -and $script:LastHeadlessRosterSyncUtc -ne [DateTime]::MinValue -and (($nowR - $script:LastHeadlessRosterSyncUtc).TotalSeconds -lt 25.0)) { return }
+    $script:LastHeadlessRosterSyncUtc = $nowR
+    $ownUid = [MwHeadlessAiFollower]::GetOwner()
+    if (-not $ownUid -or $ownUid -notmatch '^\d{5,}$') { return }
+    $profExe = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_profile.exe" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_profile.exe" }
+    if (-not (Test-Path $profExe)) { return }
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $profExe
+        $psi.Arguments = "$ownUid --json"
+        $psi.WorkingDirectory = (Split-Path -Parent $profExe)
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $pr = [System.Diagnostics.Process]::Start($psi)
+        if ($pr) {
+            $outTxt = $pr.StandardOutput.ReadToEnd()
+            $null = $pr.WaitForExit(3500)
+            if (-not $pr.HasExited) { try { $pr.Kill() } catch {} }
+            $pr.Dispose()
+            if ($outTxt -and $outTxt.Trim().StartsWith("[")) {
+                $arr = $outTxt | ConvertFrom-Json
+                if ($arr -and $arr.Count -gt 0) {
+                    $rec = $arr[0]
+                    if ($rec.room_players) {
+                        foreach ($rp in $rec.room_players) {
+                            $ru = Normalize-MwUid ([string]$rp.uin)
+                            $rn = if ($rp.nick) { ([string]$rp.nick).Trim() } elseif ($rp.name) { ([string]$rp.name).Trim() } else { "" }
+                            if ($ru -and $ru.Length -ge 5) {
+                                if ($rn) { $RecentPlayers[$ru] = $rn }
+                                elseif (-not $RecentPlayers.ContainsKey($ru)) { $RecentPlayers[$ru] = "UID_$ru" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } catch {}
+}
+
 function Ensure-HeadlessAiFollower {
     if (-not $script:HeadlessFollowEnabled -and (-not $HeadlessOnly)) { return }
     $nowU = [DateTime]::UtcNow
@@ -1683,6 +1754,7 @@ function Ensure-HeadlessAiFollower {
             $script:HeadlessRoomOwner = $hOwn
             $script:RoomOwner = $hOwn
         }
+        Sync-HeadlessRoomRoster $false
         return
     }
     $script:HeadlessAiActive = $false
@@ -1702,7 +1774,8 @@ function Ensure-HeadlessAiFollower {
         $script:HeadlessRoomOwner = [MwHeadlessAiFollower]::GetOwner()
         $script:RoomOwner = $script:HeadlessRoomOwner
         $script:IsHost = $false
-        Write-BridgeLog "[HEADLESS-AI] Connected to room of $($script:HeadlessFollowUid) (owner=$($script:HeadlessRoomOwner), bot_uin=$([MwHeadlessAiFollower]::GetBotUin())) — Phone/Headless /AI READY!"
+        Write-BridgeLog "[HEADLESS-AI] Connected to room of $($script:HeadlessFollowUid) (owner=$($script:HeadlessRoomOwner), rid=$([MwHeadlessAiFollower]::GetRid()), ym=$([MwHeadlessAiFollower]::GetYouMeChannel()), bot_uin=$([MwHeadlessAiFollower]::GetBotUin())) — Phone/Headless /AI READY!"
+        Sync-HeadlessRoomRoster $true
     } else {
         $errH = [MwHeadlessAiFollower]::GetLastErr()
         if ($errH -and $errH -notin @("not_in_room","offline","no_room","connect_failed")) {
@@ -10368,6 +10441,10 @@ try {
 } catch {}
 
 function Get-CurrentYouMeChannel() {
+    if ($script:HeadlessAiActive -and [MwHeadlessAiFollower]::IsAlive()) {
+        $hCh = [MwHeadlessAiFollower]::GetYouMeChannel()
+        if ($hCh) { return $hCh }
+    }
     $lua = @'
 local ch = ''
 if GYouMeVoiceMgr then
@@ -12118,12 +12195,14 @@ while ($true) {
             }
             $wasHost = $script:IsHost
             $wasOwner = $script:RoomOwner
-            $script:RoomOwner = $owner
+            if ($owner -or (-not $script:HeadlessAiActive)) {
+                $script:RoomOwner = $owner
+            }
             if ($owner -or ($riTxt -match 'cg_isHost=')) { $script:LastLocalInRoomUtc = [DateTime]::UtcNow }
             if ($script:RoleOverride -ne $null) { $script:IsHost = $script:RoleOverride }
             elseif ($owner) { $script:IsHost = (Test-IsOwnerUin $owner) }
-            if ($wasHost -ne $script:IsHost -or $wasOwner -ne $owner) {
-                Write-BridgeLog "[ROLE] isHost=$($script:IsHost) roomOwner='$owner' probe=$riTxt"
+            if ($wasHost -ne $script:IsHost -or $wasOwner -ne $script:RoomOwner) {
+                Write-BridgeLog "[ROLE] isHost=$($script:IsHost) roomOwner='$($script:RoomOwner)' probe=$riTxt"
             }
             # Auto-rebind LOCAL Mix-Minus voice node on room change OR auto-heal if a node exited unexpectedly
             if ([MwAiVoiceHub]::IsActive()) {
