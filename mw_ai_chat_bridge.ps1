@@ -13388,7 +13388,7 @@ while ($true) {
                     $rawR = if ($Matches[1]) { Strip-TargetFillers $Matches[1].Trim() } else { "" }
                     $tgtR = if (-not $rawR) { "0" } elseif ($rawR -match '^(?:all|tat\s*ca|het|ca\s*phong|moi\s*nguoi|toan\s*bo)$') { "all" } else { $uR = Resolve-TargetUid $rawR $roster $RecentPlayers; if ($uR) { $uR } else { $rawR } }
                     $plan = @{ action = "morph"; target = $tgtR; arg = "reset"; arg2 = ""; reply = "Đã khôi phục kích thước, ngoại hình và trạng thái gốc." }
-                } elseif ($qNorm -match '^(?:ds|danh\s*sach|list|kho|xem)\s*nhac(?:\s+down(?:loads?)?)?$') {
+                } elseif ($qNorm -match '^(?:ds|danh\s*sach|list|kho|xem)\s*nhac(?:\s+down(?:loads?)?)?$' -or $qNorm -match '(?:hien\s*tai\s+|bay\s*gio\s+|trong\s*kho\s+|bot\s+|em\s+)?co\s+(?:bao\s*nhieu|nhieu|may|nhung|cac)?\s*(?:bai\s*)?(?:nhac|bai\s*hat)(?:\s+(?:nao|gi|vay|the|a|khong|ko|nhi|the\s*em|vay\s*em))?$' -or $qNorm -match '^(?:ke|liet\s*ke)\s*(?:ten\s*)?(?:cac\s*|nhung\s*)?(?:bai\s*)?(?:nhac|bai\s*hat)') {
                     $plan = @{ action = "music_list"; target = "0"; arg = ""; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:doi\s*bai|bai\s*tiep|next\s*nhac|chuyen\s*bai|qua\s*bai)$') {
                     $plan = @{ action = "music_play"; target = "0"; arg = "next"; arg2 = "80"; reply = "" }
