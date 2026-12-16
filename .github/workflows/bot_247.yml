@@ -735,45 +735,55 @@ jobs:
           $printedBot = 0
           $loopTick = 0
           $vpnFailStreak = 0
+          $botRestartCount = 0
           while ((Get-Date) -lt $deadline) {
-            $loopTick++
-            if (Test-Path "$PWD\voice_bridge.log") {
-              $lines = @(Get-Content "$PWD\voice_bridge.log")
-              if ($lines.Count -lt $printedVb) { $printedVb = 0 }
-              if ($lines.Count -gt $printedVb) {
-                $lines[$printedVb..($lines.Count - 1)] | ForEach-Object { Write-Host "[VB] $_" }
-                $printedVb = $lines.Count
-              }
-            }
-            if (Test-Path "$PWD\bot_run.log") {
-              $blines = @(Get-Content "$PWD\bot_run.log" -Encoding UTF8 -ErrorAction SilentlyContinue)
-              if ($blines.Count -lt $printedBot) { $printedBot = 0 }
-              if ($blines.Count -gt $printedBot) {
-                $blines[$printedBot..($blines.Count - 1)] | Where-Object { $_ -match '\[mapguard\]|\[startup\]|\[antibotmic\]|\[\+\] online:' } | ForEach-Object { Write-Host "[BOT] $_" }
-                $printedBot = $blines.Count
-              }
-            }
-            $ovpnAlive = @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count -gt 0
-            if (-not $ovpnAlive) {
-              $vpnFailStreak = 0
-              Reconnect-AsiaVpn | Out-Null
-            } else {
-              python "$PWD\raknet_probe.py" *> $null
-              if ($LASTEXITCODE -eq 0) {
-                $vpnFailStreak = 0
-              } else {
-                $vpnFailStreak++
-                if ($vpnFailStreak -ge 2) {
-                  $vpnFailStreak = 0
-                  Reconnect-AsiaVpn | Out-Null
+            try {
+              $loopTick++
+              if (Test-Path "$PWD\voice_bridge.log") {
+                $lines = @(Get-Content "$PWD\voice_bridge.log" -ErrorAction SilentlyContinue)
+                if ($lines.Count -lt $printedVb) { $printedVb = 0 }
+                if ($lines.Count -gt $printedVb) {
+                  $lines[$printedVb..($lines.Count - 1)] | ForEach-Object { Write-Host "[VB] $_" }
+                  $printedVb = $lines.Count
                 }
               }
-            }
-            if ($p.HasExited) {
-              Write-Host "[!] mw_bot.exe exited early (code=$($p.ExitCode)), restarting in 5s..."
-              if (Test-Path "$PWD\bot_run.log") { Get-Content "$PWD\bot_run.log" -Tail 20 }
-              Start-Sleep -Seconds 5
-              $p = Start-Process -FilePath "$PWD\mw_bot.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+              if (Test-Path "$PWD\bot_run.log") {
+                $blines = @(Get-Content "$PWD\bot_run.log" -Encoding UTF8 -ErrorAction SilentlyContinue)
+                if ($blines.Count -lt $printedBot) { $printedBot = 0 }
+                if ($blines.Count -gt $printedBot) {
+                  $blines[$printedBot..($blines.Count - 1)] | Where-Object { $_ -match '\[mapguard\]|\[startup\]|\[antibotmic\]|\[\+\] online:|exception|fatal' } | ForEach-Object { Write-Host "[BOT] $_" }
+                  $printedBot = $blines.Count
+                }
+              }
+              $ovpnAlive = @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count -gt 0
+              if (-not $ovpnAlive) {
+                $vpnFailStreak = 0
+                Reconnect-AsiaVpn | Out-Null
+              } else {
+                python "$PWD\raknet_probe.py" *> $null
+                if ($LASTEXITCODE -eq 0) {
+                  $vpnFailStreak = 0
+                } else {
+                  $vpnFailStreak++
+                  if ($vpnFailStreak -ge 2) {
+                    $vpnFailStreak = 0
+                    Reconnect-AsiaVpn | Out-Null
+                  }
+                }
+              }
+              if ($p.HasExited) {
+                $botRestartCount++
+                $backoffSec = [Math]::Min(30, 5 * $botRestartCount)
+                Write-Host "[!] mw_bot.exe exited early (code=$($p.ExitCode), restart #$botRestartCount), cleaning orphans and restarting in ${backoffSec}s..."
+                if (Test-Path "$PWD\bot_run.log") { Get-Content "$PWD\bot_run.log" -Tail 20 -ErrorAction SilentlyContinue }
+                Stop-Process -Name mw_voice -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds $backoffSec
+                $p = Start-Process -FilePath "$PWD\mw_bot.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+              } else {
+                if ($botRestartCount -gt 0 -and ($loopTick % 12) -eq 0) { $botRestartCount = 0 }
+              }
+            } catch {
+              Write-Host "[supervisor] non-fatal loop error: $_"
             }
             Start-Sleep -Seconds 15
           }
@@ -784,7 +794,7 @@ jobs:
           Stop-Process -Name mw_voice -Force -ErrorAction SilentlyContinue
 
       - name: Self-trigger next 5h30m cycle
-        if: steps.botrun.outcome == 'success' && steps.guard.outputs.skip != 'true' && cancelled() == false
+        if: always() && steps.guard.outputs.skip != 'true' && cancelled() == false
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
