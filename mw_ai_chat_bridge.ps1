@@ -1465,6 +1465,7 @@ public static class MwHeadlessAiFollower {
     private static ConcurrentQueue<string> StatusQ = new ConcurrentQueue<string>();
     private static ConcurrentDictionary<string, long> SelfEchoMs = new ConcurrentDictionary<string, long>();
     private static volatile bool ReadyFlag = false;
+    private static long ReadyAtUtcMs = 0;
     private static string ReadyJson = "";
     private static string BotUin = "";
     private static string RoomOwner = "";
@@ -1584,6 +1585,7 @@ public static class MwHeadlessAiFollower {
                             ReadyJson = j;
                             if (mBot.Success) BotUin = mBot.Groups[1].Value;
                             if (mOwn.Success) RoomOwner = mOwn.Groups[1].Value;
+                            ReadyAtUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                             ReadyFlag = true;
                         }
                         evDone.Set();
@@ -1591,7 +1593,10 @@ public static class MwHeadlessAiFollower {
                         lock (Sync) { LastErr = line.Substring(4).Trim(); ReadyFlag = false; }
                         evDone.Set();
                     } else if (line.StartsWith("CHAT ")) {
-                        ChatQ.Enqueue(line.Substring(5).Trim());
+                        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                        if (ReadyFlag && (nowMs - ReadyAtUtcMs) >= 1500) {
+                            ChatQ.Enqueue(line.Substring(5).Trim());
+                        }
                     } else if (line.StartsWith("STATUS ")) {
                         StatusQ.Enqueue(line.Substring(7).Trim());
                     }
@@ -1655,7 +1660,7 @@ public static class MwHeadlessAiFollower {
 function Ensure-HeadlessAiFollower {
     if (-not $script:HeadlessFollowEnabled -and (-not $HeadlessOnly)) { return }
     $nowU = [DateTime]::UtcNow
-    $localGameActive = (-not $HeadlessOnly) -and ($script:LastLocalIpcOkUtc -ne [DateTime]::MinValue) -and (($nowU - $script:LastLocalIpcOkUtc).TotalSeconds -lt 5.0) -and ($script:LastLocalInRoomUtc -ne [DateTime]::MinValue) -and (($nowU - $script:LastLocalInRoomUtc).TotalSeconds -lt 25.0)
+    $localGameActive = (-not $HeadlessOnly) -and ($script:LastLocalIpcOkUtc -ne [DateTime]::MinValue) -and (($nowU - $script:LastLocalIpcOkUtc).TotalSeconds -lt 8.0) -and ($script:LastLocalInRoomUtc -ne [DateTime]::MinValue) -and (($nowU - $script:LastLocalInRoomUtc).TotalSeconds -lt 45.0)
     if ($localGameActive) {
         if ([MwHeadlessAiFollower]::IsAlive() -or $script:HeadlessAiActive) {
             [MwHeadlessAiFollower]::Stop()
@@ -1719,6 +1724,7 @@ function Poll-HeadlessAiFollower {
             $cSpk = ([string]$obj.speaker).Trim()
             $cTxt = ([string]$obj.content).Trim()
             if (-not $cTxt) { continue }
+            if (-not $cUin -or $cUin -eq "0" -or $cUin.Length -lt 5) { continue }
             if ($botSelf -and $cUin -eq $botSelf) { continue }
             if ([MwHeadlessAiFollower]::IsRecentSelfEcho($cTxt)) { continue }
             if ($cUin -and $cSpk) { $RecentPlayers[$cUin] = $cSpk }
@@ -12113,7 +12119,7 @@ while ($true) {
             $wasHost = $script:IsHost
             $wasOwner = $script:RoomOwner
             $script:RoomOwner = $owner
-            if ($owner) { $script:LastLocalInRoomUtc = [DateTime]::UtcNow }
+            if ($owner -or ($riTxt -match 'cg_isHost=')) { $script:LastLocalInRoomUtc = [DateTime]::UtcNow }
             if ($script:RoleOverride -ne $null) { $script:IsHost = $script:RoleOverride }
             elseif ($owner) { $script:IsHost = (Test-IsOwnerUin $owner) }
             if ($wasHost -ne $script:IsHost -or $wasOwner -ne $owner) {
@@ -13744,18 +13750,24 @@ while ($true) {
                                 $effArg2 = $Matches[1]
                             }
                         }
-                        $execRes = Invoke-RoomAction $act $uin $resolvedTgt $plan.arg $effArg2
-                        $resStr = if ($execRes -and $execRes.result) { [string]$execRes.result } else { "ERR_IPC" }
-                        Write-BridgeLog "[EXEC] action=$act target=$resolvedTgt arg=$($plan.arg) arg2=$effArg2 -> $resStr"
-                        if ($resStr -match '^ERR' -or $resStr -match ':0$') {
+                        if ($script:HeadlessAiActive) {
                             $execFailed = $true
-                            $errMsg = switch -Regex ($resStr) {
-                                'ERR_NO_POS'    { "Chưa lấy được vị trí nhân vật trong phòng." }
-                                'ERR_NO_TARGET' { "Không tìm thấy mục tiêu hợp lệ." }
-                                ':0$'           { "Không có mục tiêu nào bị tác động." }
-                                default         { "Thực hiện chưa thành công." }
+                            Write-BridgeLog "[HEADLESS-AI] Blocked Lua-only host action=$act (no local MiniGameApp host)"
+                            $replyLines = @("Chế độ điện thoại/Headless không chạy được lệnh sửa map/nhân vật ($act); chỉ dùng được AI chat, tra cứu, botmic, nối chat, nhạc.")
+                        } else {
+                            $execRes = Invoke-RoomAction $act $uin $resolvedTgt $plan.arg $effArg2
+                            $resStr = if ($execRes -and $execRes.result) { [string]$execRes.result } else { "ERR_IPC" }
+                            Write-BridgeLog "[EXEC] action=$act target=$resolvedTgt arg=$($plan.arg) arg2=$effArg2 -> $resStr"
+                            if ($resStr -match '^ERR' -or $resStr -match ':0$') {
+                                $execFailed = $true
+                                $errMsg = switch -Regex ($resStr) {
+                                    'ERR_NO_POS'    { "Chưa lấy được vị trí nhân vật trong phòng." }
+                                    'ERR_NO_TARGET' { "Không tìm thấy mục tiêu hợp lệ." }
+                                    ':0$'           { "Không có mục tiêu nào bị tác động." }
+                                    default         { "Thực hiện chưa thành công." }
+                                }
+                                $replyLines = @($errMsg)
                             }
-                            $replyLines = @($errMsg)
                         }
                     }
                 } elseif ($act -eq "players") {
