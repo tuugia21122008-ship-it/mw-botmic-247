@@ -6618,10 +6618,10 @@ function Get-AutoOpenRoomUins([int]$needCount = 4, [string]$mode = "both", [stri
             if ($neu) { $null = $exSet.Add($neu) }
         }
         $cands = @($sr.rooms | Where-Object {
-            $_ -and [int]$_.players -gt 0 -and ([string]$_.owner_uin) -match '^\d{5,10}$'
+            $_ -and $_.is_cloud -ne $true -and [int]$_.players -gt 0 -and ([string]$_.owner_uin) -match '^\d{5,12}$'
         } | Sort-Object `
             @{ Expression = { -[int]$_.players } }, `
-            @{ Expression = { if ($_.is_cloud -eq $true) { 1 } else { 0 } } }
+            @{ Expression = { if ($_.locked -eq $true) { 1 } else { 0 } } }
         )
         foreach ($rm in $cands) {
             $ou = Normalize-MwUid ([string]$rm.owner_uin)
@@ -9670,12 +9670,12 @@ function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
         return @("[PHÒNG ĐANG MỞ - $lblMode] Hiện không thấy phòng nào đang mở.")
     }
 
-    # Loc theo yeu cau (co nguoi / dong / cloud / mo / con cho / ten chu phong / UID)
+    # Loc theo yeu cau (co nguoi P2P / dong / cloud / mo / con cho / ten chu phong / UID)
     $filtered = $rawRooms
     $filterTag = ""
     if ($f -match '^(?:dong|dong\s*nguoi|co\s*nguoi|san\s*nguoi|busy)$') {
-        $filtered = @($rawRooms | Where-Object { [int]$_.players -gt 0 })
-        $filterTag = " (Có người / Đông)"
+        $filtered = @($rawRooms | Where-Object { $_.is_cloud -ne $true -and [int]$_.players -gt 0 })
+        $filterTag = " (Phòng thường có người)"
     } elseif ($f -match '^(?:cloud|may\s*chu)$') {
         $filtered = @($rawRooms | Where-Object { $_.is_cloud -eq $true })
         $filterTag = " (Cloud)"
@@ -9776,9 +9776,9 @@ function Start-AiConnectFullRoom([string]$mode = "both", [bool]$preferFullOnly =
     $selfB = Normalize-MwUid $script:LocalClientUin
     $curHost = Normalize-MwUid $live.hostUin
 
-    $allRooms = @($sr.rooms | Where-Object { $_ -and [int]$_.players -gt 0 -and ([string]$_.owner_uin) -match '^\d{5,10}$' })
+    $allRooms = @($sr.rooms | Where-Object { $_ -and $_.is_cloud -ne $true -and [int]$_.players -gt 0 -and ([string]$_.owner_uin) -match '^\d{5,12}$' })
     if ($allRooms.Count -eq 0) {
-        return "Hiện không thấy phòng nào đang có người mở để kết nối."
+        return "Hiện không thấy phòng P2P nào đang có người mở để kết nối (đã bỏ qua phòng Cloud)."
     }
 
     # Loai tru phong cua chinh minh / phong minh dang dung (neu con phong khac)
@@ -9841,9 +9841,9 @@ function Invoke-FindBusyRoomAndConnect([string]$mapMode = "both", [string]$conne
         try { $live = Get-LocalLiveVoiceInfo; $curHost = Normalize-MwUid $live.hostUin } catch {}
     }
 
-    $withPlayers = @($sr.rooms | Where-Object { $_ -and [int]$_.players -gt 0 -and ([string]$_.owner_uin) -match '^\d{5,12}$' })
+    $withPlayers = @($sr.rooms | Where-Object { $_ -and $_.is_cloud -ne $true -and [int]$_.players -gt 0 -and ([string]$_.owner_uin) -match '^\d{5,12}$' })
     if ($withPlayers.Count -eq 0) {
-        return "Quét $lblMode hiện chưa thấy phòng nào có sẵn người chơi."
+        return "Quét $lblMode hiện chưa thấy phòng P2P (thường) nào đang có người chơi để nối (đã bỏ qua phòng Cloud)."
     }
 
     $candidates = @($withPlayers | Where-Object {
