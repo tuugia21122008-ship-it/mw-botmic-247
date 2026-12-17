@@ -6930,14 +6930,18 @@ function Start-AiMicBridge([string]$rawTarget = "", [string]$rawModeOrFlag = "",
     } else {
         Set-AutoNoimicWhitelist ""
     }
-    $stLoc = [MwAiVoiceHub]::EnsureLocal($exePath, $localChan, $localListenUin, $localRelayUin, $useVol, 8500, $locEnableListen, $locEnableRelay)
+    $stLoc = [MwAiVoiceHub]::EnsureLocal($exePath, $localChan, $localListenUin, $localRelayUin, $useVol, 13000, $locEnableListen, $locEnableRelay)
+    if (-not ($stLoc -and ($stLoc.StartsWith("READY ") -or $stLoc.StartsWith("REUSED ")))) {
+        Start-Sleep -Milliseconds 400
+        $stLoc = [MwAiVoiceHub]::EnsureLocal($exePath, $localChan, $localListenUin, $localRelayUin, $useVol, 13000, $locEnableListen, $locEnableRelay)
+    }
     if (-not ($stLoc -and ($stLoc.StartsWith("READY ") -or $stLoc.StartsWith("REUSED ")))) {
         Set-AutoNoimicWhitelist ""
         $null = [MwAiVoiceHub]::StopAll()
         return "Không mở được đầu voice phòng hiện tại ($stLoc)."
     }
 
-    # 2) Gan tung phong ngoai (toi da 4 phong ngoai)
+    # 2) Gan tung phong ngoai (toi da 4 phong ngoai) voi 1 lan thu lai tu dong
     $remEnableListen = (-not $speakOnly)
     $remEnableRelay  = (-not $listenOnly)
     $failList = New-Object System.Collections.Generic.List[string]
@@ -6954,7 +6958,11 @@ function Start-AiMicBridge([string]$rawTarget = "", [string]$rawModeOrFlag = "",
             $remoteListenUin = Get-MwSignedVoiceUin $sp.chan "ai_listen" $slotSalt
             $usedUins.Add($remoteListenUin)
         }
-        $stRem = [MwAiVoiceHub]::AddRemoteRoom($exePath, $sp.owner, $sp.chan, $remoteListenUin, $remoteRelayUin, $useVol, 9500, $remEnableListen, $remEnableRelay)
+        $stRem = [MwAiVoiceHub]::AddRemoteRoom($exePath, $sp.owner, $sp.chan, $remoteListenUin, $remoteRelayUin, $useVol, 14000, $remEnableListen, $remEnableRelay)
+        if (-not ($stRem -and ($stRem.StartsWith("READY ") -or $stRem.StartsWith("REUSED ")))) {
+            Start-Sleep -Milliseconds 400
+            $stRem = [MwAiVoiceHub]::AddRemoteRoom($exePath, $sp.owner, $sp.chan, $remoteListenUin, $remoteRelayUin, $useVol, 14000, $remEnableListen, $remEnableRelay)
+        }
         if ($stRem -and ($stRem.StartsWith("READY ") -or $stRem.StartsWith("REUSED "))) {
             $null = Write-BridgeLog "[AI-MICBRIDGE] HUB_ADD $stRem listenOnly=$listenOnly speakOnly=$speakOnly listen=$remoteListenUin relay=$remoteRelayUin vol=$useVol"
         } else {
@@ -6963,6 +6971,7 @@ function Start-AiMicBridge([string]$rawTarget = "", [string]$rawModeOrFlag = "",
         }
         $rIdx++
     }
+    if ($usedUins.Count -gt 0) { Set-AutoNoimicWhitelist ($usedUins -join ",") }
 
     $activeRem = @([MwAiVoiceHub]::GetRemoteOwners())
     if ($activeRem.Count -eq 0) {
@@ -8899,7 +8908,11 @@ function Start-AiChatBridge([string]$rawTarget = "", [string]$rawModeOrFlag = ""
     $failList = New-Object System.Collections.Generic.List[string]
     foreach ($sp in $specs) {
         $sendSp = if ($explicitSendSpoof) { $explicitSendSpoof } else { $sp.owner }
-        $st = [MwAiChatHub]::AddRoom($cwExe, $sp.owner, $sp.spoof, $true, $sp.cands, $useMode, $sendSp, 12000)
+        $st = [MwAiChatHub]::AddRoom($cwExe, $sp.owner, $sp.spoof, $true, $sp.cands, $useMode, $sendSp, 15000)
+        if (-not ($st -and ($st.StartsWith("READY ") -or $st.StartsWith("REUSED ")))) {
+            Start-Sleep -Milliseconds 350
+            $st = [MwAiChatHub]::AddRoom($cwExe, $sp.owner, $sp.spoof, $true, $sp.cands, $useMode, $sendSp, 15000)
+        }
         if ($st -and ($st.StartsWith("READY ") -or $st.StartsWith("REUSED "))) {
             $actualOwn = $st.Substring($st.IndexOf(' ') + 1).Trim()
             $okList.Add($actualOwn)
@@ -9557,20 +9570,22 @@ function Drain-AiBotchatToClient {
 }
 
 $script:MapPresetHat = @(
+    @{ id = "30199235629094"; name = "HÁT (1.012)" },
+    @{ id = "65245988414142"; name = "Hát ( Mới )" },
+    @{ id = "43101315283232"; name = "HÁT(Mới)" },
+    @{ id = "38608769924054"; name = "Hát (new) [2.9]" },
     @{ id = "36521411564844"; name = "Hát Mới" },
     @{ id = "93841824859991"; name = "Hát VerNew" },
-    @{ id = "65245988414142"; name = "Hát" },
     @{ id = "79307735896623"; name = "Bật Mic Hát" }
 )
 $script:MapPresetChat = @(
-    @{ id = "2750024525865";  name = "Trò Chuyện New" },
+    @{ id = "58348330491883"; name = "map tỏ tình 2" },
+    @{ id = "76906829128475"; name = "Trò chuyện New" },
+    @{ id = "47164269242887"; name = "Map tìm ny" },
+    @{ id = "79363677503906"; name = "Làng Chill" },
+    @{ id = "2750024525865";  name = "Trò Chuyện New (cũ)" },
     @{ id = "28979242605730"; name = "Trò Chuyện" },
-    @{ id = "58017706795760"; name = "Trò Chuyện 2" },
-    @{ id = "65516503420009"; name = "Trò Chuyện 3" },
-    @{ id = "64829531702860"; name = "Trò Chuyện Bee" },
-    @{ id = "48968188770383"; name = "Tâm Sự" },
-    @{ id = "38333690287512"; name = "Treo Chill" },
-    @{ id = "79363677503906"; name = "Làng Chill" }
+    @{ id = "65516503420009"; name = "Trò Chuyện 3" }
 )
 
 function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
@@ -10680,7 +10695,7 @@ public static class MwMusicPlayer {
                     psi.FileName = File.Exists(pyExe) ? pyExe : "yt-dlp";
                     string prefix = File.Exists(pyExe) ? "-m yt_dlp " : "";
                     string ffArg = (!string.IsNullOrEmpty(ffmpegDir) && Directory.Exists(ffmpegDir)) ? ("--ffmpeg-location " + QuoteArg(ffmpegDir) + " ") : "";
-                    psi.Arguments = prefix + "-x --audio-format mp3 --audio-quality 0 --no-playlist --max-filesize 25M " + ffArg + "--print after_move:title -o " + QuoteArg(outTpl) + " -- " + QuoteArg(target);
+                    psi.Arguments = prefix + "-x --audio-format mp3 --audio-quality 0 --no-playlist --max-filesize 25M --extractor-args \"youtube:player_client=android,web\" " + ffArg + "--print after_move:title -o " + QuoteArg(outTpl) + " -- " + QuoteArg(target);
                     psi.WorkingDirectory = baseDir;
                     psi.UseShellExecute = false;
                     psi.CreateNoWindow = true;
@@ -10763,6 +10778,13 @@ public static class MwMusicPlayer {
                 vpsi.RedirectStandardInput = true;
                 vpsi.RedirectStandardOutput = true;
                 vpsi.RedirectStandardError = true;
+                if (!string.IsNullOrEmpty(ffmpegDir) && Directory.Exists(ffmpegDir)) {
+                    string curPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+                    if (curPath.IndexOf(ffmpegDir, StringComparison.OrdinalIgnoreCase) < 0) {
+                        vpsi.EnvironmentVariables["PATH"] = ffmpegDir + ";" + curPath;
+                    }
+                }
+                vpsi.EnvironmentVariables["MW_FFMPEG_TIMEOUT_MS"] = "30000";
 
                 var vp = new Process();
                 vp.StartInfo = vpsi;
@@ -10792,7 +10814,7 @@ public static class MwMusicPlayer {
                     vp.BeginErrorReadLine();
 
                     int waited = 0;
-                    while (waited < 25000 && !playingOk && playErr.Length == 0 && !vp.HasExited) {
+                    while (waited < 35000 && !playingOk && playErr.Length == 0 && !vp.HasExited) {
                         if (Thread.VolatileRead(ref _gen) != myGen) { playErr = "cancelled"; break; }
                         if (waitEvt.Wait(100)) break;
                         waited += 100;
@@ -10804,7 +10826,8 @@ public static class MwMusicPlayer {
                     try { if (!vp.HasExited) vp.Kill(); } catch {}
                     try { vp.Dispose(); } catch {}
                     if (playErr != "cancelled") {
-                        _notices.Enqueue("Bật nhạc chưa thành công, thử lại sau.");
+                        string reasonTag = !string.IsNullOrEmpty(playErr) ? (" (" + playErr + ")") : " (timeout)";
+                        _notices.Enqueue("Bật nhạc chưa thành công" + reasonTag + ", thử lại sau.");
                     }
                     return;
                 }

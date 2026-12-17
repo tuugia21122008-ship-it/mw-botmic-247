@@ -543,6 +543,8 @@ jobs:
           New-NetFirewallRule -DisplayName "mw_bot_all_out" -Direction Outbound -Program "$PWD\mw_bot.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
           New-NetFirewallRule -DisplayName "mw_voice_all_in" -Direction Inbound -Program "$PWD\mw_voice.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
           New-NetFirewallRule -DisplayName "mw_voice_all_out" -Direction Outbound -Program "$PWD\mw_voice.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_voice_relay_all_in" -Direction Inbound -Program "$PWD\mw_voice_relay.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_voice_relay_all_out" -Direction Outbound -Program "$PWD\mw_voice_relay.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
           New-NetFirewallRule -DisplayName "mw_chatwatch_all_in" -Direction Inbound -Program "$PWD\mw_chatwatch.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
           New-NetFirewallRule -DisplayName "mw_chatwatch_all_out" -Direction Outbound -Program "$PWD\mw_chatwatch.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
 
