@@ -1969,6 +1969,18 @@ function Get-HeadlessAntiMicAllowSet {
     foreach ($u0 in @($OwnerUin, $script:LocalClientUin, $script:HeadlessRoomOwner, [MwHeadlessAiFollower]::GetBotUin())) {
         & $addBoth ([string]$u0)
     }
+    try {
+        $baseDirA = if ($script:BridgeDir) { $script:BridgeDir } else { "C:\Users\PC\Desktop\mw_bot_cpp" }
+        foreach ($uidFileName in @("mw_local_music_uid.txt", "mw_local_voice_uid.txt")) {
+            $ufPath = Join-Path $baseDirA $uidFileName
+            if (Test-Path $ufPath) {
+                foreach ($ln in @(Get-Content $ufPath -ErrorAction SilentlyContinue)) {
+                    $lp = ($ln -split '\|')[0].Trim()
+                    if ($lp -match '^\d{5,12}$') { & $addBoth $lp }
+                }
+            }
+        }
+    } catch {}
     if ($script:HeadlessRoomPlayers) {
         foreach ($k in @($script:HeadlessRoomPlayers.Keys)) {
             & $addBoth ([string]$k)
