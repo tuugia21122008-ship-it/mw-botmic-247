@@ -1715,6 +1715,10 @@ function Clear-HeadlessRoomState {
     $script:HeadlessChatHistory.Clear()
     $script:HeadlessChatCounts.Clear()
     $script:HeadlessRoomPlayers.Clear()
+    $script:MicLockAll = $false
+    $script:MicTargets = @{}
+    if ($script:HeadlessMicLockedUids) { $script:HeadlessMicLockedUids.Clear() }
+    $script:HeadlessMicLockCh = ""
 }
 
 function Resolve-HeadlessUidInfo([string]$uid, [bool]$force = $false) {
@@ -10735,19 +10739,37 @@ function Invoke-MwSendMode([string]$mode, [string]$uid) {
     }
 }
 
-function Invoke-HeadlessVoiceCtrl([string]$mode, [string]$uid, [int]$kickSec = 3600) {
+function Invoke-HeadlessVoiceCtrl([string]$mode, [string]$uid, [int]$kickSec = 3600, [int]$baseSalt = 6) {
     $uid = Normalize-MwUid $uid
     if (-not ($uid -match '^\d{5,12}$')) { return "ERR_UID" }
     $ymCh = Get-CurrentYouMeChannel
-    if (-not $ymCh) { return "ERR_NO_VOICE_CHAN" }
     $baseDirV = if ($script:BridgeDir) { $script:BridgeDir } else { "C:\Users\PC\Desktop\mw_bot_cpp" }
     $vExe = Join-Path $baseDirV "mw_voice_relay.exe"
     if (-not (Test-Path $vExe)) { $vExe = Join-Path $baseDirV "mw_voice.exe" }
-    if (-not (Test-Path $vExe)) { return "ERR_NO_VOICE_EXE" }
+    $isUnlockMode = ($mode -in @("open_mic","unmute_mic","unmute"))
+
+    # Layer 1: ChatPush WS client-side voice UI lock/unlock (TeamVocieManage.TeamVocieOption — same as Discord ?khoamic)
+    $cpOut = ""
+    if ($mode -ne "soft_mute") {
+        $cpMode = if ($isUnlockMode) { "voice_unban_all" } else { "voice_ban_all" }
+        try { $cpOut = Invoke-MwSendMode $cpMode $uid } catch {}
+    }
+    $cpOk = ($cpOut -like "OK_*")
+
+    if (-not $ymCh) {
+        if ($cpOk) { return $(if ($isUnlockMode) { "OK_CHATPUSH_VOICE_UNBAN:$uid" } else { "OK_CHATPUSH_VOICE_BAN:$uid" }) }
+        return "ERR_NO_VOICE_CHAN"
+    }
+    if (-not (Test-Path $vExe)) {
+        if ($cpOk) { return $(if ($isUnlockMode) { "OK_CHATPUSH_VOICE_UNBAN:$uid" } else { "OK_CHATPUSH_VOICE_BAN:$uid" }) }
+        return "ERR_NO_VOICE_EXE"
+    }
 
     $runOnce = {
         param([string]$flag, [string]$targetU, [int]$kSec, [int]$reg, [int]$salt)
-        $ctrlU = Get-MwSignedVoiceUin $ymCh "ai_scan" $salt
+        $sIdx = ($salt % 7)
+        if ($sIdx -lt 0) { $sIdx = 0 }
+        $ctrlU = Get-MwSignedVoiceUin $ymCh "ai_scan" $sIdx
         try { if ([MwHeadlessAntiMicGuard]::IsAlive()) { [MwHeadlessAntiMicGuard]::SendCmd("ADD_ALLOW $ctrlU") } } catch {}
         $argStr = if ($flag -eq "--kick") {
             "--kick `"$ymCh`" $ctrlU $targetU $kSec $reg"
@@ -10795,7 +10817,7 @@ function Invoke-HeadlessVoiceCtrl([string]$mode, [string]$uid, [int]$kickSec = 3
         return ($buf.ToArray() -join " | ")
     }
 
-    if ($mode -in @("open_mic","unmute_mic","unmute")) {
+    if ($isUnlockMode) {
         $healedViaGuard = $false
         try {
             if ([MwHeadlessAntiMicGuard]::IsAlive() -and [MwHeadlessAntiMicGuard]::GetChannel() -eq $ymCh) {
@@ -10803,21 +10825,22 @@ function Invoke-HeadlessVoiceCtrl([string]$mode, [string]$uid, [int]$kickSec = 3
                 $healedViaGuard = $true
             }
         } catch {}
-        $outU = & $runOnce "--unmute" $uid 0 3 6
+        $outU = & $runOnce "--unmute" $uid 0 3 $baseSalt
         if ($outU -match '(?:^|\|\s*)OK\s+') { return "OK_YOUME_UNMUTE:$uid" }
         if ($healedViaGuard) { return "OK_GUARD_HEAL:$uid" }
+        if ($cpOk) { return "OK_CHATPUSH_VOICE_UNBAN:$uid" }
         return "ERR_YOUME_UNMUTE:$outU"
     }
 
     if ($mode -eq "soft_mute") {
-        $outM = & $runOnce "--mute" $uid 0 3 6
+        $outM = & $runOnce "--mute" $uid 0 3 $baseSalt
         if ($outM -match '(?:^|\|\s*)OK\s+') { return "OK_YOUME_MUTE:$uid" }
         return "ERR_YOUME_MUTE:$outM"
     }
 
-    # Hard lock via YouMe --kick (exact parity with Discord ?khoamic), with cross-edge & --mute fallback
+    # Layer 2: Hard lock via YouMe --kick (exact parity with Discord ?khoamic), with cross-edge & --mute fallback
     $sec = [Math]::Max(30, [Math]::Min(3600, $kickSec))
-    $outK = & $runOnce "--kick" $uid $sec 3 6
+    $outK = & $runOnce "--kick" $uid $sec 3 $baseSalt
     if ($outK -match '(?:^|\|\s*)OK\s+') { return "OK_YOUME_KICK:${uid}:${sec}s" }
     if ($outK -like '*not_in_voice*' -and $outK -match "members=\d+:\[[^\]]*\b$([regex]::Escape($uid))\b") {
         $altPairs = @(@(1,5), @(0,4), @(2,3))
@@ -10826,10 +10849,133 @@ function Invoke-HeadlessVoiceCtrl([string]$mode, [string]$uid, [int]$kickSec = 3
             if ($outAlt -match '(?:^|\|\s*)OK\s+') { return "OK_YOUME_KICK:${uid}:${sec}s" }
         }
     }
-    # Fallback: mute mic+speaker on YouMe server even if target was not yet active on SG edge
-    $outFb = & $runOnce "--mute" $uid 0 3 5
+    $outFb = & $runOnce "--mute" $uid 0 3 (($baseSalt + 1) % 7)
     if ($outFb -match '(?:^|\|\s*)OK\s+') { return "OK_YOUME_MUTE:$uid" }
+    if ($cpOk) { return "OK_CHATPUSH_VOICE_BAN:$uid" }
     return "ERR_YOUME_LOCK:$outK"
+}
+
+function Invoke-HeadlessVoiceCtrlBatch([string]$mode, [string[]]$uids, [int]$kickSec = 3600) {
+    $resMap = @{}
+    $cleanUids = @($uids | ForEach-Object { Normalize-MwUid $_ } | Where-Object { $_ -match '^\d{5,12}$' } | Select-Object -Unique | Select-Object -First 16)
+    if ($cleanUids.Count -eq 0) { return $resMap }
+    if ($cleanUids.Count -eq 1) {
+        $resMap[$cleanUids[0]] = Invoke-HeadlessVoiceCtrl $mode $cleanUids[0] $kickSec 6
+        return $resMap
+    }
+    $ymCh = Get-CurrentYouMeChannel
+    $baseDirV = if ($script:BridgeDir) { $script:BridgeDir } else { "C:\Users\PC\Desktop\mw_bot_cpp" }
+    $vExe = Join-Path $baseDirV "mw_voice_relay.exe"
+    if (-not (Test-Path $vExe)) { $vExe = Join-Path $baseDirV "mw_voice.exe" }
+    $isUnlock = ($mode -in @("open_mic","unmute_mic","unmute"))
+    $cpMode = if ($isUnlock) { "voice_unban_all" } else { "voice_ban_all" }
+    $sec = [Math]::Max(30, [Math]::Min(3600, $kickSec))
+
+    # Fire ChatPush voice_ban_all / voice_unban_all for all targets first (fast) + optional guard HEAL on unlock
+    $cpOkMap = @{}
+    foreach ($uC in $cleanUids) {
+        $rCp = ""
+        try { $rCp = Invoke-MwSendMode $cpMode $uC } catch {}
+        $cpOkMap[$uC] = ($rCp -like "OK_*")
+        if ($isUnlock) {
+            try {
+                if ([MwHeadlessAntiMicGuard]::IsAlive() -and [MwHeadlessAntiMicGuard]::GetChannel() -eq $ymCh) {
+                    [MwHeadlessAntiMicGuard]::SendCmd("HEAL $uC")
+                }
+            } catch {}
+        }
+    }
+    if (-not $ymCh -or -not (Test-Path $vExe)) {
+        foreach ($uC in $cleanUids) {
+            $resMap[$uC] = if ($cpOkMap[$uC]) { $(if ($isUnlock) { "OK_CHATPUSH_VOICE_UNBAN:$uC" } else { "OK_CHATPUSH_VOICE_BAN:$uC" }) } else { "ERR_NO_VOICE_CHAN" }
+        }
+        return $resMap
+    }
+
+    # Run YouMe --kick / --unmute in parallel batches of 4 using distinct signed ai_scan salts 2..5
+    $flagB = if ($isUnlock) { "--unmute" } else { "--kick" }
+    for ($bi = 0; $bi -lt $cleanUids.Count; $bi += 4) {
+        $chunkEnd = [Math]::Min($cleanUids.Count - 1, $bi + 3)
+        $chunk = $cleanUids[$bi..$chunkEnd]
+        $jobs = New-Object System.Collections.Generic.List[object]
+        for ($ci = 0; $ci -lt $chunk.Count; $ci++) {
+            $uJ = $chunk[$ci]
+            $saltJ = 2 + $ci
+            $ctrlJ = Get-MwSignedVoiceUin $ymCh "ai_scan" $saltJ
+            try { if ([MwHeadlessAntiMicGuard]::IsAlive()) { [MwHeadlessAntiMicGuard]::SendCmd("ADD_ALLOW $ctrlJ") } } catch {}
+            $argJ = if ($isUnlock) { "--unmute `"$ymCh`" $ctrlJ $uJ" } else { "--kick `"$ymCh`" $ctrlJ $uJ $sec 3" }
+            $psiJ = New-Object System.Diagnostics.ProcessStartInfo
+            $psiJ.FileName = $vExe
+            $psiJ.Arguments = $argJ
+            $psiJ.WorkingDirectory = $baseDirV
+            $psiJ.UseShellExecute = $false
+            $psiJ.CreateNoWindow = $true
+            $psiJ.RedirectStandardOutput = $true
+            $psiJ.RedirectStandardError = $true
+            $psiJ.StandardOutputEncoding = [Text.Encoding]::UTF8
+            $pJ = $null
+            try { $pJ = [System.Diagnostics.Process]::Start($psiJ) } catch {}
+            if ($pJ) {
+                try { Register-LocalGuardUidFile $ctrlJ $pJ.Id } catch {}
+                $jobs.Add([pscustomobject]@{ Uid = $uJ; Proc = $pJ; Task = $pJ.StandardOutput.ReadLineAsync(); Buf = (New-Object System.Collections.Generic.List[string]); Done = $false; Ok = $false })
+            } else {
+                $resMap[$uJ] = if ($cpOkMap[$uJ]) { $(if ($isUnlock) { "OK_CHATPUSH_VOICE_UNBAN:$uJ" } else { "OK_CHATPUSH_VOICE_BAN:$uJ" }) } else { "ERR_SPAWN" }
+            }
+        }
+        $swB = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($swB.ElapsedMilliseconds -lt 13000) {
+            $anyOpen = $false
+            foreach ($jb in $jobs) {
+                if ($jb.Done) { continue }
+                $anyOpen = $true
+                if ($jb.Task -and $jb.Task.IsCompleted) {
+                    $lnJ = $null
+                    try { $lnJ = $jb.Task.Result } catch {}
+                    $jb.Task = $null
+                    if ($null -eq $lnJ) {
+                        $jb.Done = $true
+                    } else {
+                        $tJ = $lnJ.Trim()
+                        if ($tJ) {
+                            $jb.Buf.Add($tJ)
+                            if ($tJ.StartsWith("OK ")) { $jb.Ok = $true; $jb.Done = $true }
+                            elseif ($tJ.StartsWith("ERR ")) { $jb.Done = $true }
+                        }
+                        if (-not $jb.Done) { $jb.Task = $jb.Proc.StandardOutput.ReadLineAsync() }
+                    }
+                } elseif ($jb.Proc.HasExited) {
+                    if ($jb.Task -and $jb.Task.Wait(200)) {
+                        $lnJ2 = $null
+                        try { $lnJ2 = $jb.Task.Result } catch {}
+                        if ($lnJ2) {
+                            $tJ2 = $lnJ2.Trim()
+                            $jb.Buf.Add($tJ2)
+                            if ($tJ2.StartsWith("OK ")) { $jb.Ok = $true }
+                        }
+                    }
+                    $jb.Done = $true
+                }
+            }
+            if (-not $anyOpen) { break }
+            Start-Sleep -Milliseconds 60
+        }
+        foreach ($jb in $jobs) {
+            try { if (-not $jb.Proc.HasExited) { $jb.Proc.Kill(); [void]$jb.Proc.WaitForExit(300) } } catch {}
+            try { $jb.Proc.Dispose() } catch {}
+            if ($jb.Ok) {
+                $resMap[$jb.Uid] = if ($isUnlock) { "OK_YOUME_UNMUTE:$($jb.Uid)" } else { "OK_YOUME_KICK:$($jb.Uid):${sec}s" }
+            } elseif ($cpOkMap[$jb.Uid]) {
+                $resMap[$jb.Uid] = if ($isUnlock) { "OK_CHATPUSH_VOICE_UNBAN:$($jb.Uid)" } else { "OK_CHATPUSH_VOICE_BAN:$($jb.Uid)" }
+            } elseif (-not $isUnlock) {
+                $fbM = Invoke-HeadlessVoiceCtrl "soft_mute" $jb.Uid 0 5
+                $resMap[$jb.Uid] = if ($fbM -like "OK_*") { $fbM } else { "ERR_YOUME_BATCH:" + ($jb.Buf.ToArray() -join " | ") }
+            } else {
+                $resMap[$jb.Uid] = "ERR_YOUME_BATCH:" + ($jb.Buf.ToArray() -join " | ")
+            }
+        }
+        try { [MwAiVoiceRunner]::PruneLocalGuardUids($baseDirV) } catch {}
+    }
+    return $resMap
 }
 
 $script:No1001AttackProcs = @{ botlag = $null; xoanguoi = $null }
@@ -13664,6 +13810,24 @@ $script:DefendRx = 'cheat|hack|gian lan|an gian|menu mod|mod menu|dung tool|xai 
 $script:MicLockAll = $false
 $script:AiMood = "tu_do"
 $script:MicTargets = @{}
+$script:HeadlessMicLockedUids = New-Object System.Collections.Generic.HashSet[string]
+$script:HeadlessMicLockCh = ""
+# Clean up orphaned mw_chatwatch.exe --follow or mw_voice.exe --guard left behind by a dead bridge parent
+try {
+    $livePidsBoot = New-Object System.Collections.Generic.HashSet[int]
+    foreach ($gp in @(Get-Process -ErrorAction SilentlyContinue)) { [void]$livePidsBoot.Add($gp.Id) }
+    $orphans = @(Get-CimInstance Win32_Process -Filter "Name='mw_chatwatch.exe' OR Name='mw_voice.exe' OR Name='mw_voice_relay.exe'" -ErrorAction SilentlyContinue |
+        Where-Object {
+            ($_.CommandLine -like '*--follow*' -or $_.CommandLine -like '*--guard*') -and
+            (-not $livePidsBoot.Contains([int]$_.ParentProcessId))
+        })
+    foreach ($orp in $orphans) {
+        try {
+            Stop-Process -Id $orp.ProcessId -Force -ErrorAction SilentlyContinue
+            Write-BridgeLog "[BOOT-CLEAN] Killed orphan $($orp.Name) pid=$($orp.ProcessId) deadParent=$($orp.ParentProcessId)"
+        } catch {}
+    }
+} catch {}
 $History = New-Object System.Collections.Generic.List[string]
 $OwnerHistory = New-Object System.Collections.Generic.List[string]
 $GuestHistory = New-Object System.Collections.Generic.List[string]
@@ -13851,22 +14015,48 @@ while ($true) {
             }
         }
     }
-    if ((-not $script:HeadlessAiActive) -and ($script:MicLockAll -or ($script:MicTargets -and $script:MicTargets.Count -gt 0)) -and ($tickCount % 15 -eq 0)) {
-        if ($script:MicLockAll) {
-            $rkM = Invoke-IpcEval $GetRosterLua
-            if ($rkM -and $rkM.ok -and $rkM.result) {
-                foreach ($entryM in ([string]$rkM.result -split '\|')) {
-                    $epM = $entryM -split '=', 2
-                    if ($epM.Length -eq 2 -and $epM[0] -match '^\d{5,}$') {
-                        $nuM = Normalize-MwUid $epM[0]
-                        if ($nuM -and (-not (Test-IsOwnerUin $nuM))) {
-                            $null = Invoke-MwSendMode "mute_mic" $nuM
+    if (($script:MicLockAll -or ($script:MicTargets -and $script:MicTargets.Count -gt 0)) -and ($tickCount % 15 -eq 0)) {
+        if (-not $script:HeadlessAiActive) {
+            if ($script:MicLockAll) {
+                $rkM = Invoke-IpcEval $GetRosterLua
+                if ($rkM -and $rkM.ok -and $rkM.result) {
+                    foreach ($entryM in ([string]$rkM.result -split '\|')) {
+                        $epM = $entryM -split '=', 2
+                        if ($epM.Length -eq 2 -and $epM[0] -match '^\d{5,}$') {
+                            $nuM = Normalize-MwUid $epM[0]
+                            if ($nuM -and (-not (Test-IsOwnerUin $nuM))) {
+                                $null = Invoke-MwSendMode "mute_mic" $nuM
+                            }
+                        }
+                    }
+                }
+            } else {
+                foreach ($uM in @($script:MicTargets.Keys)) { $null = Invoke-MwSendMode "mute_mic" ([string]$uM) }
+            }
+        } elseif ($script:MicLockAll -and [MwHeadlessAiFollower]::IsAlive()) {
+            $curYmM = Get-CurrentYouMeChannel
+            if ($curYmM -and $curYmM -ne $script:HeadlessMicLockCh) {
+                $script:HeadlessMicLockCh = $curYmM
+                $script:HeadlessMicLockedUids.Clear()
+            }
+            if ($curYmM -and $script:HeadlessRoomPlayers.Count -gt 0) {
+                $newJoinLock = New-Object System.Collections.Generic.List[string]
+                foreach ($huK in @($script:HeadlessRoomPlayers.Keys)) {
+                    $nuH = Normalize-MwUid ([string]$huK)
+                    if ($nuH -and (-not (Test-IsOwnerUin $nuH)) -and (-not $script:HeadlessMicLockedUids.Contains($nuH))) {
+                        $newJoinLock.Add($nuH)
+                    }
+                }
+                if ($newJoinLock.Count -gt 0) {
+                    $bResH = Invoke-HeadlessVoiceCtrlBatch "mute_mic" ($newJoinLock.ToArray()) 3600
+                    foreach ($uH in $newJoinLock) {
+                        if ($bResH.ContainsKey($uH) -and $bResH[$uH] -like "OK_*") {
+                            [void]$script:HeadlessMicLockedUids.Add($uH)
+                            Write-BridgeLog "[MICLOCK-HEADLESS-AUTO] locked newcomer $uH -> $($bResH[$uH])"
                         }
                     }
                 }
             }
-        } else {
-            foreach ($uM in @($script:MicTargets.Keys)) { $null = Invoke-MwSendMode "mute_mic" ([string]$uM) }
         }
     }
     if ($script:Flood) {
@@ -15400,7 +15590,14 @@ while ($true) {
                             if ($victims.Count -eq 0) { $micErr = "Khong ap dung khoa/mo mic len chu phong." }
                         } elseif (-not $spec -or $specNorm -in @("all","others","0","ca phong","tat ca","moi nguoi")) {
                             foreach ($pair in $rosterAll) { $victims.Add([string]$pair[0]) }
-                            if ($act -eq "miclock") { $script:MicLockAll = $true } else { $script:MicLockAll = $false; $script:MicTargets = @{} }
+                            if ($act -eq "miclock") {
+                                $script:MicLockAll = $true
+                                $script:HeadlessMicLockCh = Get-CurrentYouMeChannel
+                            } else {
+                                $script:MicLockAll = $false
+                                $script:MicTargets = @{}
+                                $script:HeadlessMicLockedUids.Clear()
+                            }
                             $scopeTxt = "ca phong"
                         } else {
                             $cleanSpec = Strip-TargetFillers $spec
@@ -15420,27 +15617,37 @@ while ($true) {
                                 if ($act -eq "miclock") {
                                     foreach ($uV in $victims) { $script:MicTargets[$uV] = $true }
                                 } else {
-                                    foreach ($uV in $victims) { if ($script:MicTargets.ContainsKey($uV)) { $script:MicTargets.Remove($uV) } }
+                                    foreach ($uV in $victims) {
+                                        if ($script:MicTargets.ContainsKey($uV)) { $script:MicTargets.Remove($uV) }
+                                        [void]$script:HeadlessMicLockedUids.Remove($uV)
+                                    }
                                 }
                             }
                             $cntM = 0
                             $lastMicOut = ""
-                            $useYouMeDirect = ($script:HeadlessAiActive -or (-not $script:IsHost))
-                            foreach ($uV in $victims) {
-                                $mOut = if ($useYouMeDirect) {
-                                    Invoke-HeadlessVoiceCtrl $mode $uV $kSecM
-                                } else {
+                            $pcOkMap = @{}
+                            if ((-not $script:HeadlessAiActive) -and $script:IsHost) {
+                                foreach ($uV in $victims) {
                                     $pcOut = Invoke-MwSendMode $mode $uV
-                                    if ($pcOut -like "OK_*") { $pcOut } else { Invoke-HeadlessVoiceCtrl $mode $uV $kSecM }
+                                    $pcOkMap[$uV] = ($pcOut -like "OK_*")
                                 }
-                                $lastMicOut = $mOut
-                                if ($mOut -like "OK_*") { $cntM++ }
+                            }
+                            $ymResMap = Invoke-HeadlessVoiceCtrlBatch $mode ($victims.ToArray()) $kSecM
+                            foreach ($uV in $victims) {
+                                $yOut = if ($ymResMap.ContainsKey($uV)) { [string]$ymResMap[$uV] } else { "" }
+                                $okThis = ($yOut -like "OK_*") -or ($pcOkMap.ContainsKey($uV) -and $pcOkMap[$uV])
+                                if ($yOut) { $lastMicOut = $yOut }
+                                if ($okThis) {
+                                    $cntM++
+                                    if ($act -eq "miclock") { [void]$script:HeadlessMicLockedUids.Add($uV) }
+                                    else { [void]$script:HeadlessMicLockedUids.Remove($uV) }
+                                }
                             }
                             if ($victims.Count -gt 0 -and $cntM -eq 0) {
                                 $execFailed = $true
                                 $replyLines = if ($act -eq "miclock") { @("Thực hiện khóa mic chưa thành công (0/$($victims.Count) người).") } else { @("Thực hiện mở mic chưa thành công (0/$($victims.Count) người).") }
                             } else {
-                                $viaTag = if ($lastMicOut -like "OK_YOUME_KICK*") { " (YouMe kick ${kSecM}s)" } elseif ($lastMicOut -like "OK_YOUME_*") { " (YouMe)" } elseif ($lastMicOut -like "OK_GUARD_*") { " (Anti-Mic heal)" } else { "" }
+                                $viaTag = if ($lastMicOut -like "OK_YOUME_KICK*") { " (YouMe kick ${kSecM}s)" } elseif ($lastMicOut -like "OK_YOUME_*") { " (YouMe)" } elseif ($lastMicOut -like "OK_CHATPUSH_*") { " (ChatPush)" } elseif ($lastMicOut -like "OK_GUARD_*") { " (Anti-Mic heal)" } else { "" }
                                 $replyLines = if ($act -eq "miclock") { @("Đã bật khóa mic thành công ($cntM người$viaTag).") } else { @("Đã tắt khóa mic thành công ($cntM người$viaTag).") }
                             }
                             Write-BridgeLog "[MICLOCK] $act -> $cntM/$($victims.Count) nguoi ($scopeTxt) last=$lastMicOut"
@@ -15451,18 +15658,19 @@ while ($true) {
                         $kSecU = if ($plan.arg -match '^\d{2,4}$') { [int]$plan.arg } else { 3600 }
                         $tUid = Resolve-TargetUid $plan.target $roster $RecentPlayers
                         if ($tUid -and (-not (Test-IsOwnerUin $tUid))) {
-                            $execOut = if ($script:HeadlessAiActive -or (-not $script:IsHost)) {
-                                Invoke-HeadlessVoiceCtrl $mName $tUid $kSecU
-                            } else {
-                                $pcOut2 = Invoke-MwSendMode $mName $tUid
-                                if ($pcOut2 -like "OK_*") { $pcOut2 } else { Invoke-HeadlessVoiceCtrl $mName $tUid $kSecU }
-                            }
-                            Write-BridgeLog "[MW_SEND] $mName $tUid -> $execOut"
+                            $pcOut2 = ""
+                            if ((-not $script:HeadlessAiActive) -and $script:IsHost) { $pcOut2 = Invoke-MwSendMode $mName $tUid }
+                            $ymOut2 = Invoke-HeadlessVoiceCtrl $mName $tUid $kSecU
+                            $execOut = if ($ymOut2 -like "OK_*") { $ymOut2 } elseif ($pcOut2 -like "OK_*") { $pcOut2 } else { $ymOut2 }
+                            Write-BridgeLog "[MW_SEND] $mName $tUid -> ym=$ymOut2 pc=$pcOut2"
                             if ($execOut -match '^ERR') {
                                 $execFailed = $true
                                 $replyLines = @("Thực hiện khóa/mở mic chưa thành công ($execOut).")
-                            } elseif (-not $replyLines -or $replyLines.Count -eq 0) {
-                                $replyLines = if ($act -eq "mute_mic") { @("Đã khóa mic UID $tUid thành công.") } else { @("Đã mở mic UID $tUid thành công.") }
+                            } else {
+                                if ($act -eq "mute_mic") { [void]$script:HeadlessMicLockedUids.Add($tUid) } else { [void]$script:HeadlessMicLockedUids.Remove($tUid) }
+                                if (-not $replyLines -or $replyLines.Count -eq 0) {
+                                    $replyLines = if ($act -eq "mute_mic") { @("Đã khóa mic UID $tUid thành công.") } else { @("Đã mở mic UID $tUid thành công.") }
+                                }
                             }
                         } else {
                             $execFailed = $true
@@ -15765,8 +15973,13 @@ while ($true) {
                             } elseif ($sAct -in @("mute_mic","unmute_mic")) {
                                 $mm = @{ mute_mic = "mute_mic"; unmute_mic = "open_mic" }[$sAct]
                                 if ($sTgt -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $sTgt))) {
-                                    $mo = if ($script:HeadlessAiActive -or (-not $script:IsHost)) { Invoke-HeadlessVoiceCtrl $mm $sTgt 3600 } else { $pMo = Invoke-MwSendMode $mm $sTgt; if ($pMo -like "OK_*") { $pMo } else { Invoke-HeadlessVoiceCtrl $mm $sTgt 3600 } }
-                                    if ($mo -like "OK_*") { $chainExecuted++ } else { $chainFailed.Add("$sAct($sTgt)") }
+                                    $pMo = if ((-not $script:HeadlessAiActive) -and $script:IsHost) { Invoke-MwSendMode $mm $sTgt } else { "" }
+                                    $yMo = Invoke-HeadlessVoiceCtrl $mm $sTgt 3600
+                                    $mo = if ($yMo -like "OK_*") { $yMo } elseif ($pMo -like "OK_*") { $pMo } else { $yMo }
+                                    if ($mo -like "OK_*") {
+                                        $chainExecuted++
+                                        if ($sAct -eq "mute_mic") { [void]$script:HeadlessMicLockedUids.Add((Normalize-MwUid $sTgt)) } else { [void]$script:HeadlessMicLockedUids.Remove((Normalize-MwUid $sTgt)) }
+                                    } else { $chainFailed.Add("$sAct($sTgt)") }
                                     Write-BridgeLog "[CHAIN #$si] $mm $sTgt -> $mo"
                                 } else {
                                     $chainFailed.Add("$sAct($sTgt)")
@@ -15779,23 +15992,45 @@ while ($true) {
                                     if ($uN2 -and (-not (Test-IsOwnerUin $uN2))) {
                                         if ($sAct -eq "miclock") { $script:MicTargets[$uN2] = $true }
                                         elseif ($script:MicTargets.ContainsKey($uN2)) { $script:MicTargets.Remove($uN2) }
-                                        $mo = if ($script:HeadlessAiActive -or (-not $script:IsHost)) { Invoke-HeadlessVoiceCtrl $mm2 $uN2 3600 } else { $pMo2 = Invoke-MwSendMode $mm2 $uN2; if ($pMo2 -like "OK_*") { $pMo2 } else { Invoke-HeadlessVoiceCtrl $mm2 $uN2 3600 } }
-                                        if ($mo -like "OK_*") { $chainExecuted++ } else { $chainFailed.Add("$sAct($uN2)") }
+                                        $pMo2 = if ((-not $script:HeadlessAiActive) -and $script:IsHost) { Invoke-MwSendMode $mm2 $uN2 } else { "" }
+                                        $yMo2 = Invoke-HeadlessVoiceCtrl $mm2 $uN2 3600
+                                        $mo = if ($yMo2 -like "OK_*") { $yMo2 } elseif ($pMo2 -like "OK_*") { $pMo2 } else { $yMo2 }
+                                        if ($mo -like "OK_*") {
+                                            $chainExecuted++
+                                            if ($sAct -eq "miclock") { [void]$script:HeadlessMicLockedUids.Add($uN2) } else { [void]$script:HeadlessMicLockedUids.Remove($uN2) }
+                                        } else { $chainFailed.Add("$sAct($uN2)") }
                                         Write-BridgeLog "[CHAIN #$si] $sAct $uN2 -> $mo"
                                     }
                                 } elseif ($sTgt -in @("all","others","0","")) {
-                                    if ($sAct -eq "miclock") { $script:MicLockAll = $true } else { $script:MicLockAll = $false; $script:MicTargets = @{} }
+                                    if ($sAct -eq "miclock") {
+                                        $script:MicLockAll = $true
+                                        $script:HeadlessMicLockCh = Get-CurrentYouMeChannel
+                                    } else {
+                                        $script:MicLockAll = $false
+                                        $script:MicTargets = @{}
+                                        $script:HeadlessMicLockedUids.Clear()
+                                    }
+                                    $allC = New-Object System.Collections.Generic.List[string]
                                     foreach ($ce in ($roster -split '\|')) {
                                         $cep = $ce -split '=', 2
                                         if ($cep.Length -eq 2) {
                                             $cu = Normalize-MwUid $cep[0]
                                             if ($cu -and (-not (Test-IsOwnerUin $cu))) {
-                                                if ($script:HeadlessAiActive -or (-not $script:IsHost)) { $null = Invoke-HeadlessVoiceCtrl $mm2 $cu 3600 } else { $pMo3 = Invoke-MwSendMode $mm2 $cu; if ($pMo3 -notlike "OK_*") { $null = Invoke-HeadlessVoiceCtrl $mm2 $cu 3600 } }
+                                                $allC.Add($cu)
+                                                if ((-not $script:HeadlessAiActive) -and $script:IsHost) { $null = Invoke-MwSendMode $mm2 $cu }
+                                            }
+                                        }
+                                    }
+                                    if ($allC.Count -gt 0) {
+                                        $bC = Invoke-HeadlessVoiceCtrlBatch $mm2 ($allC.ToArray()) 3600
+                                        foreach ($cu in $allC) {
+                                            if ($bC.ContainsKey($cu) -and $bC[$cu] -like "OK_*") {
+                                                if ($sAct -eq "miclock") { [void]$script:HeadlessMicLockedUids.Add($cu) } else { [void]$script:HeadlessMicLockedUids.Remove($cu) }
                                             }
                                         }
                                     }
                                     $chainExecuted++
-                                    Write-BridgeLog "[CHAIN #$si] $sAct all"
+                                    Write-BridgeLog "[CHAIN #$si] $sAct all ($($allC.Count))"
                                 }
                             } elseif ($sAct -eq "xoanguoi") {
                                 $xResC = Invoke-No1001SwarmAttack "xoanguoi" ([string]$sTgt) ([string]$step.arg) ([string]$step.arg2) $roster $RecentPlayers
