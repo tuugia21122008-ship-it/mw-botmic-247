@@ -12317,7 +12317,7 @@ $AdminActions = @(
     "void","lock","unlock","dog","morph","despawn","lose","cage","rainbow","autokill_add","autokill_del",
     "guard_on","guard_off","anti_map_on","anti_map_off",
     "botlag","crashmap","stoplag","xoanguoi",
-    "miclock","micunlock","botmic_de","botmic_stop","botmic_vol","botchat_de","botchat_stop","chatma","chat_bridge_start","chat_bridge_stop","chat_bridge_status","mic_bridge_start","mic_bridge_stop","mic_bridge_status","mic_chat_bridge_start","mic_listen_only","mic_listen_private","mic_speak_only","connect_full_room",
+    "miclock","micunlock","botmic_de","botmic_stop","botmic_vol","botchat_de","botchat_stop","chatma","chat_bridge_start","chat_bridge_stop","chat_bridge_status","mic_bridge_start","mic_bridge_stop","mic_bridge_status","mic_chat_bridge_start","mic_listen_only","mic_listen_private","mic_speak_only","connect_full_room","find_connect_busy",
     "music_play","music_stop","music_pause","music_resume","music_vol","music_eq","music_status","music_list",
     "toichuphong","toikhach","ketban"
 )
@@ -13361,7 +13361,7 @@ while ($true) {
                     $plan = @{ action = "chat_bridge_start"; target = "0"; arg = $cbRaw; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:tat|dung|stop|ngat|ngung|huy)\s*(?:ket\s*noi|noi\s*phong|theo\s*doi\s*phong|noi\s*(?:ca\s*2|ca\s*hai|full)|ca\s*2|ca\s*hai|full|ca\s*mic\s*(?:ca|va|voi|\+)\s*chat|ca\s*chat\s*(?:ca|va|voi|\+)\s*mic|mic\s*(?:va|voi|\+|ca)\s*chat|chat\s*(?:va|voi|\+|ca)\s*mic)$') {
                     $plan = @{ action = "botmic_stop"; target = "0"; arg = "both"; arg2 = ""; reply = "" }
-                } elseif ($qNorm -match '(?:quet\s*phong|tim\s*phong|san\s*phong|loc\s*phong).*(?:noi\s*chat|noichat|noi\s*mic|noimic|noi\s*(?:ca\s*2|ca\s*hai|full)|nghe\s*1\s*chieu|chi\s*nghe|loa\s*tong|noi\s*1\s*chieu|noi\s*thoai)' -or $qNorm -match '^(?:noi\s*(?:chat|mic|ca\s*2|ca\s*hai|full)|noichat|noimic)\s+(?:phong\s*)?(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random)\b') {
+                } elseif ($qNorm -match '(?:qu[ey]?t\s*phong|tim\s*phong|san\s*phong|loc\s*phong).*(?:noi\s*chat|noichat|noi\s*mic|noimic|noi\s*(?:ca\s*2|ca\s*hai|full)|nghe\s*1\s*chieu|chi\s*nghe|loa\s*tong|noi\s*1\s*chieu|noi\s*thoai)' -or $qNorm -match '^(?:noi\s*(?:chat|mic|ca\s*2|ca\s*hai|full)|noichat|noimic)\s+(?:phong\s*)?(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random)\b') {
                     $fcMap = "both"
                     if ($qNorm -match '\b(dam\s*cuoi|cuoi|ket\s*hon)\b') { $fcMap = "cuoi" }
                     elseif ($qNorm -match '\b(tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho)\b') { $fcMap = "timny" }
@@ -13377,7 +13377,7 @@ while ($true) {
                     $fcCnt = 1
                     if ($qNorm -match '\b([2-4])\s*(?:phong|map)\b' -or $qNorm -match '(?:chat|mic|full|tong|chieu)\s+([2-4])\b') { $fcCnt = [int]$Matches[1] }
                     $plan = @{ action = "find_connect_busy"; target = "0"; arg = "$fcMap|$fcKind|$fcCnt"; arg2 = ""; reply = "" }
-                } elseif ($qNorm -match '^(?:quet\s*phong|tim\s*phong|san\s*phong|xem\s*phong(?:\s*dong|\s*co\s*nguoi|\s*dang\s*mo)?|phong\s*(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|dang\s*mo))(?:\s+(.+))?$') {
+                } elseif ($qNorm -match '^(?:qu[ey]?t\s*phong|tim\s*phong|san\s*phong|xem\s*phong(?:\s*dong|\s*co\s*nguoi|\s*dang\s*mo)?|phong\s*(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|dang\s*mo))(?:\s+(.+))?$') {
                     $scMap = "both"
                     if ($qNorm -match '\b(dam\s*cuoi|cuoi|ket\s*hon)\b') { $scMap = "cuoi" }
                     elseif ($qNorm -match '\b(tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho)\b') { $scMap = "timny" }
