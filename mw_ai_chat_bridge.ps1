@@ -1660,15 +1660,19 @@ public static class MwHeadlessAiFollower {
         if (clean.Length == 0) return false;
         StreamWriter w;
         string srcU;
+        bool isCloudRoom = false;
         lock (Sync) {
             if (Proc == null || Proc.HasExited || !ReadyFlag || InWriter == null) return false;
             w = InWriter;
             srcU = !string.IsNullOrEmpty(srcUinOverride) ? srcUinOverride : (!string.IsNullOrEmpty(BotUin) ? BotUin : RoomOwner);
+            isCloudRoom = !string.IsNullOrEmpty(RoomRid) && RoomRid.IndexOf('_') >= 0;
         }
         if (string.IsNullOrEmpty(srcU)) srcU = "0";
         RememberSelfSent(clean);
         int id = Interlocked.Increment(ref ReqSeq);
-        string cmd = (asBroadcast ? "BRIDGEBC " : "BRIDGECHAT ") + "hl" + id + " " + srcU + " " + clean;
+        // Cloud dedicated servers drop guest HOST_BordCast (BRIDGEBC); always use normal player chat (BRIDGECHAT) in Cloud rooms!
+        bool useBc = asBroadcast && !isCloudRoom;
+        string cmd = (useBc ? "BRIDGEBC " : "BRIDGECHAT ") + "hl" + id + " " + srcU + " " + clean;
         try {
             lock (Sync) {
                 if (InWriter != null) {
