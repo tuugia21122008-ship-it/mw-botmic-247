@@ -11751,7 +11751,7 @@ function Stop-AllAiMusic {
     return $killed
 }
 
-function Start-AiRoomMusic([string]$rawQuery, [int]$vol = 80, [bool]$repeat = $true) {
+function Start-AiRoomMusic([string]$rawQuery, [int]$vol = 45, [bool]$repeat = $true) {
     $q = $rawQuery.Trim()
     # Tach vol/am luong va noloop neu con dinh trong ten bai hat (vd: "tuy am vol 10", "hong kong 30%")
     if ($q -match '(?i)(?:^|\s)(?:vol(?:ume)?|am\s*luong|âm\s*lượng)\s*[:=]?\s*(\d{1,3})\s*%?(?=\s|$)') {
@@ -14943,7 +14943,7 @@ while ($true) {
                         }
                         }
                     } elseif ($act -eq "music_play") {
-                        $mVol = if ($plan.arg2 -match '^\d{1,3}$') { [int]$plan.arg2 } else { 80 }
+                        $mVol = if ($plan.arg2 -match '^\d{1,3}$') { [int]$plan.arg2 } else { 45 }
                         $mRep = $true
                         $songQ = [string]$plan.arg
                         if ($songQ -match '\b(noloop|once)\b') { $mRep = $false; $songQ = ($songQ -replace '\b(noloop|once)\b', '').Trim() }
