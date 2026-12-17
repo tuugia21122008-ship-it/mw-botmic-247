@@ -160,7 +160,10 @@ LUÔN trả về DUY NHẤT 1 đối tượng JSON hợp lệ (không markdown, 
 - HIỂU Ý ĐỊNH KHÔNG CẦN ĐÚNG CÚ PHÁP: Chủ nhân có thể nói tự nhiên, viết tắt, gõ sai chính tả ("quyet" = "quét", "noichat", "nghe len", "tim phong dong", "tat di on qua"). LUÔN suy luận ý định thực sự và chọn ĐÚNG action thực thi, KHÔNG bắt chủ nhân gõ lại đúng lệnh và KHÔNG trả về action="chat" khi có action phù hợp.
 - 'quét/quyét/tìm/xem phòng đông/có người/đang mở' (chỉ xem danh sách) -> action="scan_rooms", arg="both"|"hat"|"chat"|"cuoi"|"timny", arg2="dong" (hoặc "cloud"|"con cho").
 - 'tìm/quét phòng đông/có người để nối chat / nối mic / nối cả 2 / nghe 1 chiều / loa tổng' (dù diễn đạt tự nhiên như "kiếm phòng nào đông nối mic qua nói chuyện chơi", "tìm 2 phòng hát nối chat") -> action="find_connect_busy", arg="<mapMode>|<connectKind>|<count>" (mapMode=both|hat|chat|cuoi|timny, connectKind=chat|mic|both|mic_listen|mic_speak, count=1..4).
-- 'tắt hết / tắt all / ngắt hết / dừng hết / ồn quá tắt đi' -> action="botmic_stop", arg="both" (tắt sạch mic, chat, nhạc).
+- 'botlag [tên/UID/all] [loop]' / 'lag [tên/UID]' -> action="botlag", target=<tên/UID/"all">, arg=<"loop" nếu giữ/treo>.
+- 'xoanguoi [tên/UID/all] [loop]' / 'xoa nguoi [tên/UID]' / 'bot xoa nguoi' -> action="xoanguoi", target=<tên/UID/"all">, arg=<"loop" nếu giữ/treo>.
+- 'stoplag' / 'tat lag' / 'tat xoa nguoi' -> action="stoplag", arg="both" (hoặc "xoanguoi" / "botlag").
+- 'tắt hết / tắt all / ngắt hết / dừng hết / ồn quá tắt đi' -> action="botmic_stop", arg="both" (tắt sạch mic, chat, nhạc, botlag, xoanguoi).
 - 'nghe lén / hóng chuyện / nghe bên kia nói gì' -> action="mic_listen_only" (hoặc "find_connect_busy" với connectKind="mic_listen" nếu chưa chỉ UID). 'nói sang / phát loa sang bên kia' -> action="mic_speak_only" (hoặc "find_connect_busy" với connectKind="mic_speak").
 - 'có mấy bài nhạc / nhạc gì sẵn / danh sách nhạc' -> action="music_list". 'mở/bật/phát bài <tên>' -> action="music_play", arg="<tên>".
 - 'hút/kéo/lôi/gom <tên hoặc tất cả> ra đây/lại đây/tới đây/về đây' -> LUÔN dùng action="tp_here" (nếu 'tất cả/cả phòng/hết' thì target="others").
@@ -10564,6 +10567,153 @@ function Invoke-MwSendMode([string]$mode, [string]$uid) {
     }
 }
 
+$script:No1001AttackProcs = @{ botlag = $null; xoanguoi = $null }
+
+function Stop-No1001SwarmAttack([string]$which = "both") {
+    $keys = if ($which -in @("botlag","xoanguoi")) { @($which) } else { @("botlag","xoanguoi") }
+    $stopped = 0
+    foreach ($k in $keys) {
+        $p = $script:No1001AttackProcs[$k]
+        if ($p) {
+            try {
+                if (-not $p.HasExited) {
+                    try { $p.StandardInput.WriteLine("QUIT"); $p.StandardInput.Flush() } catch {}
+                    if (-not $p.WaitForExit(500)) { $p.Kill() }
+                    $stopped++
+                }
+            } catch {}
+            try { $p.Dispose() } catch {}
+            $script:No1001AttackProcs[$k] = $null
+        }
+    }
+    if ($which -in @("both","botlag")) { $script:Flood = $null }
+    try {
+        $pat = if ($which -eq "botlag") { '*--botlag*' } elseif ($which -eq "xoanguoi") { '*--xoanguoi*' } else { '*--botlag*|*--xoanguoi*' }
+        Get-CimInstance Win32_Process -Filter "Name='mw_chatwatch.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            if ($which -eq "botlag") { $_.CommandLine -like '*--botlag*' }
+            elseif ($which -eq "xoanguoi") { $_.CommandLine -like '*--xoanguoi*' }
+            else { $_.CommandLine -like '*--botlag*' -or $_.CommandLine -like '*--xoanguoi*' }
+        } | ForEach-Object {
+            try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $stopped++ } catch {}
+        }
+    } catch {}
+    return $stopped
+}
+
+function Invoke-No1001SwarmAttack([string]$kind, [string]$rawTarget, [string]$arg1, [string]$arg2, [string]$rosterText, [hashtable]$recentMap) {
+    $k = if ($kind -eq "xoanguoi") { "xoanguoi" } else { "botlag" }
+    $lbl = if ($k -eq "xoanguoi") { "Bot Xóa Người" } else { "Bot Lag" }
+    $tRaw = ([string]$rawTarget).Trim()
+    $a1 = ([string]$arg1).Trim()
+    $a2 = ([string]$arg2).Trim()
+    $normAll = (Remove-Diacritics ("$tRaw $a1 $a2").ToLower()).Trim()
+    if ($normAll -match '\b(off|stop|tat|ngat|dung)\b') {
+        $sc = Stop-No1001SwarmAttack $k
+        return "Đã dừng $lbl ($sc tiến trình)."
+    }
+    $keepLoop = ($normAll -match '\b(loop|giu|treo|keep|lien tuc)\b')
+    $cwExe = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_chatwatch.exe" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_chatwatch.exe" }
+    if (-not (Test-Path $cwExe)) { return "Thiếu mw_chatwatch.exe để chạy $lbl." }
+
+    $curOwner = ""
+    if ($script:HeadlessAiActive -and [MwHeadlessAiFollower]::IsAlive()) {
+        $curOwner = Normalize-MwUid ([MwHeadlessAiFollower]::GetOwner())
+    } else {
+        try { $lv = Get-LocalLiveVoiceInfo; if ($lv -and $lv.hostUin) { $curOwner = Normalize-MwUid $lv.hostUin } } catch {}
+    }
+
+    $tNorm = ""
+    if ($tRaw -and $tRaw -notin @("0","all","others","phong","here","loop","giu","treo")) {
+        $tNorm = Resolve-TargetUid $tRaw $rosterText $recentMap
+        if (-not $tNorm -and $tRaw -match '^\d{5,12}$') { $tNorm = Normalize-MwUid $tRaw }
+    } elseif ($a1 -and $a1 -match '^\d{5,12}$') {
+        $tNorm = Normalize-MwUid $a1
+    }
+
+    $roomArg = ""
+    $tgtCsv = "all"
+    if ($tNorm -and $tNorm -match '^\d{5,12}$' -and (-not (Test-IsOwnerUin $tNorm))) {
+        $inCurRoom = ($curOwner -and (
+            ($tNorm -eq $curOwner) -or
+            ($script:HeadlessRoomPlayers -and $script:HeadlessRoomPlayers.ContainsKey($tNorm)) -or
+            ($rosterText -and $rosterText -match [regex]::Escape($tNorm))
+        ))
+        if ($inCurRoom -and $curOwner) {
+            $roomArg = $curOwner
+            $tgtCsv = if ($tNorm -eq $curOwner) { "all" } else { $tNorm }
+        } else {
+            $roomArg = $tNorm
+            $tgtCsv = "all"
+        }
+    } elseif ($curOwner -and $curOwner -match '^\d{5,12}$') {
+        $roomArg = $curOwner
+        $tgtCsv = "all"
+    } else {
+        return "Chưa xác định được phòng/UID mục tiêu cho $lbl. Gõ: /AI $k <UID hoặc tên>."
+    }
+
+    $null = Stop-No1001SwarmAttack $k
+    $loopArg = if ($keepLoop) { "1" } else { "0" }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $cwExe
+    $psi.Arguments = "--$k $roomArg $tgtCsv $loopArg"
+    $psi.WorkingDirectory = (Split-Path -Parent $cwExe)
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $false
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    if (-not $proc) { return "Không khởi chạy được $lbl." }
+    $resLine = ""
+    $swW = [System.Diagnostics.Stopwatch]::StartNew()
+    $tagPref = if ($k -eq "xoanguoi") { "XOANGUOI_RES " } else { "BOTLAG_RES " }
+    while ($swW.ElapsedMilliseconds -lt 6500) {
+        if ($proc.HasExited) {
+            $rem = $proc.StandardOutput.ReadToEnd()
+            foreach ($rl in ($rem -split "`r?`n")) {
+                if ($rl.StartsWith($tagPref)) { $resLine = $rl.Substring($tagPref.Length).Trim(); break }
+            }
+            break
+        }
+        $readTask = $proc.StandardOutput.ReadLineAsync()
+        if ($readTask.Wait(400)) {
+            $ln = $readTask.Result
+            if ($ln -and $ln.StartsWith($tagPref)) {
+                $resLine = $ln.Substring($tagPref.Length).Trim()
+                break
+            }
+        }
+    }
+    $jRes = $null
+    if ($resLine) { try { $jRes = $resLine | ConvertFrom-Json } catch {} }
+    if (-not $jRes -or (-not $jRes.ok)) {
+        try { if (-not $proc.HasExited) { $proc.Kill() }; $proc.Dispose() } catch {}
+        $errTxt = if ($jRes -and $jRes.error) { [string]$jRes.error } else { "timeout_hoac_khong_ket_noi_duoc" }
+        if ($errTxt -eq "cloud_room_not_supported") { return "$lbl không hỗ trợ phòng Cloud (chỉ P2P không 1001)." }
+        return "$lbl thất bại ($errTxt)."
+    }
+
+    if ($keepLoop -and (-not $proc.HasExited)) {
+        $script:No1001AttackProcs[$k] = $proc
+    } else {
+        # De one-shot tu chay xong 1.5s-3.5s va tu thoat (khong block AI loop)
+        $script:No1001AttackProcs[$k] = $proc
+    }
+
+    $tgtsArr = @($jRes.targets)
+    if ($k -eq "botlag" -and $tgtsArr.Count -gt 0) {
+        foreach ($tu in ($tgtsArr | Select-Object -First 3)) {
+            $null = Invoke-MwSendMode "overflow" ([string]$tu)
+        }
+    }
+    $loopNote = if ($keepLoop) { " | chế độ giữ loop (tắt: /AI tat $k)" } else { "" }
+    Write-BridgeLog "[NO1001-$($k.ToUpper())] room=$($jRes.room) targets=$($tgtsArr.Count) loop=$keepLoop bot=$($jRes.bot_uin) net=$($jRes.net_ms)ms"
+    return "Đã bật $lbl P2P (phòng $($jRes.room), $($tgtsArr.Count) mục tiêu, $($jRes.net_ms)ms$loopNote)."
+}
+
 function Invoke-MwKickCombo([string]$uid) {
     $uid = Normalize-MwUid $uid
     if (-not ($uid -match '^\d{5,}$') -or -not (Test-Path $MwProfileExe)) { return "ERR_UID" }
@@ -14784,6 +14934,7 @@ while ($true) {
                         $isStopAll = ($plan.arg -eq "both") -or ($qStopNorm -match '^(?:tat|ngat|dung|off|stop)(?:\s+(?:all|het|toan\s*bo|tat\s*ca|mic|nhac|chat|noi))?$')
                         $stopped = Stop-AiBotmic
                         $stoppedC = if ($isStopAll) { Stop-AiBotchat } else { $false }
+                        $stoppedAtk = if ($isStopAll) { Stop-No1001SwarmAttack "both" } else { 0 }
                         $stoppedBridgeC = $false
                         if ($isStopAll) {
                             $hadBridge = ($script:AiChatBridgeOn -or [MwAiChatHub]::CountAlive() -gt 0 -or ($script:AiActiveWatch -and $script:AiActiveWatch.mode -eq "noichat"))
@@ -14827,37 +14978,20 @@ while ($true) {
                     } elseif ($act -eq "say") {
                         $replyLines = @(if ($plan.arg) { $plan.arg } else { $plan.reply })
                     } elseif ($act -in @("botlag","crashmap")) {
-                        if ($script:HeadlessAiActive) {
-                            $execFailed = $true
-                            $replyLines = @("Chế độ điện thoại/Headless không chạy lệnh $act Lua (dùng ?botlag trên Discord hoặc chơi trên MiniGameApp PC).")
-                        } else {
-                            $secs = if ($plan.arg2 -match '^\d+$') { [Math]::Min(120, [Math]::Max(1, [int]$plan.arg2)) } else { 10 }
-                            $mob  = if ($plan.arg -match '^\d+$') { $plan.arg } else { "3400" }
-                            $tgt  = if ($plan.target -and $plan.target -ne "0" -and $plan.target -match '^\d+$') { $plan.target } else { "others" }
-                            $per  = if ($act -eq "crashmap") { 80 } else { 20 }
-                            $script:Flood = @{ until = (Get-Date).AddSeconds($secs); secs = $secs; target = $tgt; mob = $mob; per = $per }
-                            $replyLines = @("Đã bật chế độ xử lý phòng thành công.")
-                            Write-BridgeLog "[FLOOD] start ${secs}s target=$tgt mob=$mob per=$per"
-                        }
+                        $atkRes = Invoke-No1001SwarmAttack "botlag" ([string]$plan.target) ([string]$plan.arg) ([string]$plan.arg2) $roster $RecentPlayers
+                        if ($atkRes -match 'thất bại|Thiếu|Chưa xác định|không hỗ trợ') { $execFailed = $true }
+                        $replyLines = @($atkRes)
+                        Write-BridgeLog "[BOTLAG] $atkRes"
                     } elseif ($act -eq "stoplag") {
-                        $script:Flood = $null
-                        $replyLines = @("Đã tắt thành công.")
-                        Write-BridgeLog "[FLOOD] stop"
+                        $stopWhich = if ($plan.arg -eq "xoanguoi" -or $plan.target -eq "xoanguoi") { "xoanguoi" } elseif ($plan.arg -eq "botlag" -or $plan.target -eq "botlag") { "botlag" } else { "both" }
+                        $sc = Stop-No1001SwarmAttack $stopWhich
+                        $replyLines = @("Đã dừng bot lag / xóa người ($sc tiến trình).")
+                        Write-BridgeLog "[STOPLAG] which=$stopWhich stopped=$sc"
                     } elseif ($act -eq "xoanguoi") {
-                        if ($script:HeadlessAiActive) {
-                            $execFailed = $true
-                            $replyLines = @("Chế độ điện thoại/Headless không chạy lệnh xóa người Lua hàng loạt (dùng /AI kick <tên/UID> để đá từng người).")
-                        } else {
-                            $xr = Invoke-RoomAction "kick" $uin "others" "ban" ""
-                            $xs = if ($xr -and $xr.result) { [string]$xr.result } else { "ERR_IPC" }
-                            if ($xs -match '^ERR' -or $xs -match ':0$') {
-                                $execFailed = $true
-                                $replyLines = @("Không tìm thấy người nào trong phòng để dọn.")
-                            } else {
-                                $replyLines = @("Đã dọn phòng thành công.")
-                            }
-                            Write-BridgeLog "[XOANGUOI] $xs"
-                        }
+                        $xRes = Invoke-No1001SwarmAttack "xoanguoi" ([string]$plan.target) ([string]$plan.arg) ([string]$plan.arg2) $roster $RecentPlayers
+                        if ($xRes -match 'thất bại|Thiếu|Chưa xác định|không hỗ trợ') { $execFailed = $true }
+                        $replyLines = @($xRes)
+                        Write-BridgeLog "[XOANGUOI] $xRes"
                     } elseif ($act -eq "toichuphong") {
                         $script:RoleOverride = $true
                         $script:IsHost = $true
@@ -15250,7 +15384,7 @@ while ($true) {
                                 $ru = Resolve-TargetUid $step.target $roster $RecentPlayers
                                 if ($ru) { $ru } else { $step.target }
                             } else { $step.target }
-                            if ($script:HeadlessAiActive -and ($sAct -in @("mute_chat","unmute_chat","mute_mic","unmute_mic","miclock","micunlock","xoanguoi","botlag","crashmap","autokill_add","leave_room","anti_map_on","anti_map_off"))) {
+                            if ($script:HeadlessAiActive -and ($sAct -in @("mute_chat","unmute_chat","mute_mic","unmute_mic","miclock","micunlock","autokill_add","leave_room","anti_map_on","anti_map_off"))) {
                                 $chainSkippedHeadless.Add($sAct)
                                 Write-BridgeLog "[CHAIN #$si] skipped PC-only $sAct in headless mode"
                             } elseif ($sAct -in @("mute_chat","unmute_chat")) {
@@ -15300,21 +15434,17 @@ while ($true) {
                                     Write-BridgeLog "[CHAIN #$si] $sAct all"
                                 }
                             } elseif ($sAct -eq "xoanguoi") {
-                                $xrC = Invoke-RoomAction "kick" $uin "others" "ban" ""
-                                $chainExecuted++
-                                Write-BridgeLog "[CHAIN #$si] xoanguoi -> $($xrC.result)"
+                                $xResC = Invoke-No1001SwarmAttack "xoanguoi" ([string]$sTgt) ([string]$step.arg) ([string]$step.arg2) $roster $RecentPlayers
+                                if ($xResC -notmatch 'thất bại|Thiếu|Chưa xác định|không hỗ trợ') { $chainExecuted++ } else { $chainFailed.Add("xoanguoi($sTgt)") }
+                                Write-BridgeLog "[CHAIN #$si] xoanguoi -> $xResC"
                             } elseif ($sAct -in @("botlag","crashmap")) {
-                                $secsC = if ($step.arg2 -match '^\d+$') { [Math]::Min(120, [Math]::Max(1, [int]$step.arg2)) } else { 10 }
-                                $mobC  = if ($step.arg -match '^\d+$') { $step.arg } else { "3400" }
-                                $tgtC  = if ($sTgt -and $sTgt -ne "0" -and $sTgt -match '^\d+$') { $sTgt } else { "others" }
-                                $perC  = if ($sAct -eq "crashmap") { 80 } else { 20 }
-                                $script:Flood = @{ until = (Get-Date).AddSeconds($secsC); secs = $secsC; target = $tgtC; mob = $mobC; per = $perC }
-                                $chainExecuted++
-                                Write-BridgeLog "[CHAIN #$si] $sAct ${secsC}s target=$tgtC"
+                                $lResC = Invoke-No1001SwarmAttack "botlag" ([string]$sTgt) ([string]$step.arg) ([string]$step.arg2) $roster $RecentPlayers
+                                if ($lResC -notmatch 'thất bại|Thiếu|Chưa xác định|không hỗ trợ') { $chainExecuted++ } else { $chainFailed.Add("$sAct($sTgt)") }
+                                Write-BridgeLog "[CHAIN #$si] $sAct -> $lResC"
                             } elseif ($sAct -eq "stoplag") {
-                                $script:Flood = $null
+                                $scC = Stop-No1001SwarmAttack "both"
                                 $chainExecuted++
-                                Write-BridgeLog "[CHAIN #$si] stoplag"
+                                Write-BridgeLog "[CHAIN #$si] stoplag ($scC)"
                             } elseif ($sAct -eq "rainbow") {
                                 $txtC = if ($step.arg) { [string]$step.arg } else { "" }
                                 if ($txtC) {
