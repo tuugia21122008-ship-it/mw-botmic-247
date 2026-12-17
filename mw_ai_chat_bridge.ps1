@@ -1803,9 +1803,16 @@ function Resolve-HeadlessUidInfo([string]$uid, [bool]$force = $false) {
                 }
             }
         }
+        $ownNick = ""
+        try {
+            if ($rec.baseinfo -and $rec.baseinfo.RoleInfo -and $rec.baseinfo.RoleInfo.NickName) { $ownNick = ([string]$rec.baseinfo.RoleInfo.NickName).Trim() }
+            elseif ($rec.profile -and $rec.profile.RoleInfo -and $rec.profile.RoleInfo.NickName) { $ownNick = ([string]$rec.profile.RoleInfo.NickName).Trim() }
+            elseif ($rec.baseinfo -and $rec.baseinfo.profile -and $rec.baseinfo.profile.RoleInfo -and $rec.baseinfo.profile.RoleInfo.NickName) { $ownNick = ([string]$rec.baseinfo.profile.RoleInfo.NickName).Trim() }
+        } catch {}
         $data = @{
             ok         = $true
             uin        = $u
+            nick       = $ownNick
             room_id    = $rid
             room_owner = $rOwner
             room_state = $rState
@@ -1816,6 +1823,81 @@ function Resolve-HeadlessUidInfo([string]$uid, [bool]$force = $false) {
         $script:HeadlessUidInfoCache[$u] = @{ ts = $nowC; data = $data }
         return $data
     } catch { return $null }
+}
+
+function Hydrate-HeadlessRoomNicks([string[]]$uids) {
+    $todo = New-Object System.Collections.Generic.List[string]
+    $seenH = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($rawU in @($uids)) {
+        $u = Normalize-MwUid ([string]$rawU)
+        if (-not ($u -match '^\d{5,12}$') -or (-not $seenH.Add($u))) { continue }
+        $curN = if ($script:HeadlessRoomPlayers.ContainsKey($u)) { [string]$script:HeadlessRoomPlayers[$u] } elseif ($RecentPlayers.ContainsKey($u)) { [string]$RecentPlayers[$u] } else { "" }
+        if ($curN -and $curN -notmatch '^UID_\d+$') { continue }
+        $dbNick = ""
+        try {
+            if ($AltsDbPath) { $dbNick = [MwAltsFastIndex]::GetNick($AltsDbPath, $u) }
+        } catch {}
+        if ($dbNick -and $dbNick -notmatch '^UID_\d+$') {
+            $cleanN = ($dbNick -replace '[\|\r\n]', ' ').Trim()
+            if ($cleanN) {
+                $RecentPlayers[$u] = $cleanN
+                if ($script:HeadlessRoomPlayers.ContainsKey($u)) { $script:HeadlessRoomPlayers[$u] = $cleanN }
+                continue
+            }
+        }
+        if ($todo.Count -lt 8) { $todo.Add($u) }
+    }
+    if ($todo.Count -eq 0) { return }
+    $profExe = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_profile.exe" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_profile.exe" }
+    if (-not (Test-Path $profExe)) { return }
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $profExe
+        $psi.Arguments = (($todo.ToArray() -join ' ') + " --json")
+        $psi.WorkingDirectory = (Split-Path -Parent $profExe)
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $false
+        $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $pr = [System.Diagnostics.Process]::Start($psi)
+        if (-not $pr) { return }
+        $outTask = $pr.StandardOutput.ReadToEndAsync()
+        $okExit = $pr.WaitForExit(9000)
+        if (-not $okExit) {
+            try { if (-not $pr.HasExited) { $pr.Kill() } } catch {}
+            $pr.Dispose()
+            return
+        }
+        $outTxt = ""
+        try { if ($outTask.Wait(1500)) { $outTxt = $outTask.Result } } catch {}
+        $pr.Dispose()
+        if (-not $outTxt) { return }
+        $linesOut = $outTxt -split "`r?`n"
+        $jStart = -1
+        for ($li = 0; $li -lt $linesOut.Count; $li++) {
+            $lt = $linesOut[$li].Trim()
+            if ($lt -eq "[" -or $lt.StartsWith("[{")) { $jStart = $li; break }
+        }
+        if ($jStart -lt 0) { return }
+        $arr = (($linesOut[$jStart..($linesOut.Count - 1)] -join "`n").Trim()) | ConvertFrom-Json
+        foreach ($item in @($arr)) {
+            $rec = if ($item.data) { $item.data } else { $item }
+            if (-not $rec) { continue }
+            $ruRaw = if ($rec.uin) { [string]$rec.uin } else { [string]$item.uin }
+            $ru = Normalize-MwUid $ruRaw
+            if (-not ($ru -match '^\d{5,12}$')) { continue }
+            $rn = ""
+            if ($rec.baseinfo -and $rec.baseinfo.RoleInfo -and $rec.baseinfo.RoleInfo.NickName) { $rn = ([string]$rec.baseinfo.RoleInfo.NickName).Trim() }
+            elseif ($rec.profile -and $rec.profile.RoleInfo -and $rec.profile.RoleInfo.NickName) { $rn = ([string]$rec.profile.RoleInfo.NickName).Trim() }
+            elseif ($rec.baseinfo -and $rec.baseinfo.profile -and $rec.baseinfo.profile.RoleInfo -and $rec.baseinfo.profile.RoleInfo.NickName) { $rn = ([string]$rec.baseinfo.profile.RoleInfo.NickName).Trim() }
+            $rn = ($rn -replace '[\|\r\n]', ' ').Trim()
+            if ($rn) {
+                $RecentPlayers[$ru] = $rn
+                if ($script:HeadlessRoomPlayers.ContainsKey($ru)) { $script:HeadlessRoomPlayers[$ru] = $rn }
+            }
+        }
+    } catch {}
 }
 
 $script:LastHeadlessRosterSyncUtc = [DateTime]::MinValue
@@ -2174,18 +2256,28 @@ function Sync-HeadlessAntiMicGuard {
             }
             # Double-check suspect's live room_owner via mw_profile so a real room player whose roster lagged is NEVER falsely kicked
             $isRealMember = $false
+            $verifiedNick = ""
             if ($su -match '^1\d{9}$' -and $curOwner) {
                 try {
                     $sInfo = Resolve-HeadlessUidInfo $su $true
                     if ($sInfo -and $sInfo.ok -and $sInfo.room_owner -and (Normalize-MwUid ([string]$sInfo.room_owner)) -eq $curOwner) {
                         $isRealMember = $true
+                        if ($sInfo.nick) { $verifiedNick = ([string]$sInfo.nick -replace '[\|\r\n]', ' ').Trim() }
                     }
                 } catch {}
             }
             if ($isRealMember) {
-                $script:HeadlessRoomPlayers[$su] = "UID_$su"
+                if (-not $verifiedNick) {
+                    try { if ($AltsDbPath) { $verifiedNick = ([MwAltsFastIndex]::GetNick($AltsDbPath, $su) -replace '[\|\r\n]', ' ').Trim() } } catch {}
+                }
+                if ($verifiedNick) {
+                    $script:HeadlessRoomPlayers[$su] = $verifiedNick
+                    $RecentPlayers[$su] = $verifiedNick
+                } elseif (-not $script:HeadlessRoomPlayers.ContainsKey($su)) {
+                    $script:HeadlessRoomPlayers[$su] = "UID_$su"
+                }
                 [MwHeadlessAntiMicGuard]::SendCmd("ADD_ALLOW $su")
-                Write-BridgeLog "[HEADLESS-ANTIMIC] Verified real room member UID=$su (in room $curOwner) -> ADD_ALLOW"
+                Write-BridgeLog "[HEADLESS-ANTIMIC] Verified real room member UID=$su nick='$verifiedNick' (in room $curOwner) -> ADD_ALLOW"
                 continue
             }
             $canKick = (-not $script:HeadlessAntiMicKickDedup.ContainsKey($su)) -or ((($nowU - $script:HeadlessAntiMicKickDedup[$su]).TotalSeconds) -ge 3.5)
@@ -2222,22 +2314,30 @@ function Sync-HeadlessRoomRoster([bool]$force = $false) {
     $info = Resolve-HeadlessUidInfo $ownUid $force
     if ($info -and $info.players -and $info.players.Count -gt 0) {
         $freshRoom = @{}
+        $needNick = New-Object System.Collections.Generic.List[string]
         foreach ($rp in @($info.players)) {
             $ru = [string]$rp.uin
             $rn = ([string]$rp.name -replace '[\|\r\n]', ' ').Trim()
             if ($ru -and $ru.Length -ge 5) {
-                if ($rn) {
+                if ($rn -and $rn -notmatch '^UID_\d+$') {
                     $RecentPlayers[$ru] = $rn
                     $freshRoom[$ru] = $rn
                 } else {
                     if (-not $RecentPlayers.ContainsKey($ru)) { $RecentPlayers[$ru] = "UID_$ru" }
                     $freshRoom[$ru] = [string]$RecentPlayers[$ru]
+                    if ([string]$freshRoom[$ru] -match '^UID_\d+$') { $needNick.Add($ru) }
                 }
             }
         }
         if ($freshRoom.Count -gt 0) {
             foreach ($fk in @($freshRoom.Keys)) { $script:HeadlessRoomPlayers[$fk] = $freshRoom[$fk] }
         }
+        if ($needNick.Count -gt 0) {
+            Hydrate-HeadlessRoomNicks ($needNick.ToArray())
+        }
+    } elseif ($info -and $info.nick -and $ownUid) {
+        $RecentPlayers[$ownUid] = ([string]$info.nick -replace '[\|\r\n]', ' ').Trim()
+        $script:HeadlessRoomPlayers[$ownUid] = $RecentPlayers[$ownUid]
     }
 }
 
@@ -3431,9 +3531,9 @@ function Test-GuardInstantToxic([string]$rawTxt, [string]$normTxt) {
 function Strip-TargetFillers([string]$s) {
     if (-not $s) { return "" }
     $cur = $s.Trim()
-    for ($i = 0; $i -lt 3; $i++) {
+    for ($i = 0; $i -lt 4; $i++) {
         $n = (Remove-Diacritics $cur).ToLower().Trim()
-        if ($n -match '^(?:cho|cua|len|vao|voi|toi|den|ve|thang|con|ban|ong|ba|anh|em|nguoi|uid|id)\s+(.+)$') {
+        if ($n -match '^(?:cho|cua|len|vao|voi|toi|den|ve|thang|con|ban|ong|ba|anh|em|chi|be|nho|dua|nguoi|ng|ten|nick|acc|uid|id)\s+(.+)$') {
             $sp = $cur.IndexOf(' ')
             if ($sp -gt 0 -and $sp + 1 -lt $cur.Length) { $cur = $cur.Substring($sp + 1).Trim() } else { break }
         } else { break }
@@ -3441,14 +3541,17 @@ function Strip-TargetFillers([string]$s) {
     return $cur
 }
 
-function Resolve-TargetUid([string]$spec, [string]$rosterText, [hashtable]$recentMap) {
+function Resolve-TargetUid([string]$spec, [string]$rosterText, [hashtable]$recentMap, [bool]$didHydrate = $false) {
     if (-not $spec) { return "" }
     $t = $spec.Trim()
     if ($t -match '^\d{5,}$') { return Normalize-MwUid $t }
     $stripped = Strip-TargetFillers $t
     if ($stripped -and $stripped -match '^\d{5,}$') { return Normalize-MwUid $stripped }
+
+    $rawNeedle = (($t -replace '[\u200B-\u200F\u2060\uFEFF]', '').ToLower() -replace '\s+', ' ').Trim()
+    $rawNeedleNoSp = $rawNeedle -replace ' ', ''
     $needle = Normalize-NameKey $t
-    if (-not $needle) { return "" }
+    if (-not $needle -and (-not $rawNeedle)) { return "" }
     $needleNoSp = $needle -replace ' ', ''
     $telexAlt = Get-TelexStripVariant $needle
     $telexNoSp = $telexAlt -replace ' ', ''
@@ -3457,14 +3560,18 @@ function Resolve-TargetUid([string]$spec, [string]$rosterText, [hashtable]$recen
     # Uu tien nguoi DANG TRONG PHONG (inRoom=true) truoc nguoi vua roi phong (inRoom=false)
     $normPool = @()
     $seenUid = New-Object System.Collections.Generic.HashSet[string]
+    $hasPlaceholderInRoom = $false
     if ($rosterText) {
         foreach ($entry in ($rosterText -split '\|')) {
             $ep = $entry -split '=', 2
             if ($ep.Length -eq 2 -and $ep[0] -match '^\d{5,}$') {
                 $u0 = Normalize-MwUid $ep[0]
+                $origNm = ([string]$ep[1]).Trim()
+                if ($origNm -match '^UID_\d+$') { $hasPlaceholderInRoom = $true; continue }
                 if ($seenUid.Add($u0)) {
-                    $nm = Normalize-NameKey ([string]$ep[1])
-                    $normPool += ,@($u0, $nm, ($nm -replace ' ', ''), $true, (Get-VnPhoneticKey $nm))
+                    $rawNm = (($origNm -replace '[\u200B-\u200F\u2060\uFEFF]', '').ToLower() -replace '\s+', ' ').Trim()
+                    $nm = Normalize-NameKey $origNm
+                    $normPool += ,@($u0, $nm, ($nm -replace ' ', ''), $true, (Get-VnPhoneticKey $nm), $rawNm, ($rawNm -replace ' ', ''))
                 }
             }
         }
@@ -3473,9 +3580,12 @@ function Resolve-TargetUid([string]$spec, [string]$rosterText, [hashtable]$recen
         foreach ($k in $recentMap.Keys) {
             if ([string]$k -match '^\d{5,}$') {
                 $u0 = Normalize-MwUid ([string]$k)
+                $origNm = ([string]$recentMap[$k]).Trim()
+                if ($origNm -match '^UID_\d+$') { continue }
                 if ($seenUid.Add($u0)) {
-                    $nm = Normalize-NameKey ([string]$recentMap[$k])
-                    $normPool += ,@($u0, $nm, ($nm -replace ' ', ''), $false, (Get-VnPhoneticKey $nm))
+                    $rawNm = (($origNm -replace '[\u200B-\u200F\u2060\uFEFF]', '').ToLower() -replace '\s+', ' ').Trim()
+                    $nm = Normalize-NameKey $origNm
+                    $normPool += ,@($u0, $nm, ($nm -replace ' ', ''), $false, (Get-VnPhoneticKey $nm), $rawNm, ($rawNm -replace ' ', ''))
                 }
             }
         }
@@ -3486,13 +3596,20 @@ function Resolve-TargetUid([string]$spec, [string]$rosterText, [hashtable]$recen
     $bestScore = 0
     $needleTokens = @($needle -split ' ' | Where-Object { $_ })
     foreach ($p in $normPool) {
-        $u = $p[0]; $nm = $p[1]; $noSp = $p[2]; $inRoom = $p[3]; $phonNm = $p[4]
-        if (-not $nm) { continue }
+        $u = $p[0]; $nm = $p[1]; $noSp = $p[2]; $inRoom = $p[3]; $phonNm = $p[4]; $rawNm = $p[5]; $rawNoSp = $p[6]
+        if (-not $nm -and (-not $rawNm)) { continue }
         $score = 0
-        if ($nm -eq $needle -or ($needleNoSp.Length -ge 2 -and $noSp -eq $needleNoSp)) {
+        # Pass 0: Khop Unicode/ky tu dac biet nguyen ban (vd: CJK, bieu tuong, ★@@...)
+        if ($rawNeedle -and ($rawNm -eq $rawNeedle -or ($rawNeedleNoSp.Length -ge 2 -and $rawNoSp -eq $rawNeedleNoSp))) {
+            $score = 560
+        } elseif ($needle -and ($nm -eq $needle -or ($needleNoSp.Length -ge 2 -and $noSp -eq $needleNoSp))) {
             $score = 500
+        } elseif ($rawNeedleNoSp.Length -ge 2 -and ($rawNm.StartsWith($rawNeedle) -or $rawNoSp.StartsWith($rawNeedleNoSp))) {
+            $score = 450 - [Math]::Min(60, [Math]::Abs($rawNoSp.Length - $rawNeedleNoSp.Length))
         } elseif ($needleNoSp.Length -ge 2 -and ($nm.StartsWith($needle) -or $noSp.StartsWith($needleNoSp) -or $nm -match ("(^| )" + [regex]::Escape($needle) + "( |$)"))) {
             $score = 420 - [Math]::Min(60, [Math]::Abs($noSp.Length - $needleNoSp.Length))
+        } elseif ($rawNeedleNoSp.Length -ge 2 -and ($rawNm.Contains($rawNeedle) -or $rawNoSp.Contains($rawNeedleNoSp))) {
+            $score = 380 - [Math]::Min(60, [Math]::Abs($rawNoSp.Length - $rawNeedleNoSp.Length))
         } elseif ($needleNoSp.Length -ge 2 -and ($nm.Contains($needle) -or $noSp.Contains($needleNoSp))) {
             $score = 350 - [Math]::Min(60, [Math]::Abs($noSp.Length - $needleNoSp.Length))
         } elseif ($telexAlt -and $telexAlt -ne $needle) {
@@ -3503,14 +3620,14 @@ function Resolve-TargetUid([string]$spec, [string]$rosterText, [hashtable]$recen
             if ($phonNm -eq $phonNeedle) { $score = 270 }
             elseif ($phonNm.Contains($phonNeedle)) { $score = 240 }
         }
-        if ($score -eq 0 -and $needleTokens.Count -ge 2) {
+        if ($score -eq 0 -and $needleTokens.Count -ge 2 -and $nm) {
             $allOk = $true
             foreach ($tk in $needleTokens) { if (-not $nm.Contains($tk)) { $allOk = $false; break } }
             if ($allOk) { $score = 220 }
         }
-        if ($score -eq 0 -and $needleNoSp.Length -ge 4) {
-            # Fuzzy Levenshtein <= 1 theo ten lien hoac tung tu trong ten (vd: "sonmex" -> "sonmexx")
-            if ((Get-LevenshteinDistance $needleNoSp $noSp) -le 1) {
+        if ($score -eq 0 -and $needleNoSp.Length -ge 4 -and $nm) {
+            $maxDist = if ($needleNoSp.Length -ge 6) { 2 } else { 1 }
+            if ((Get-LevenshteinDistance $needleNoSp $noSp) -le $maxDist) {
                 $score = 200
             } else {
                 foreach ($pt in ($nm -split ' ')) {
@@ -3530,7 +3647,42 @@ function Resolve-TargetUid([string]$spec, [string]$rosterText, [hashtable]$recen
     }
     if ($bestUid) { return $bestUid }
     if ($stripped -and $stripped -ne $t) {
-        return (Resolve-TargetUid $stripped $rosterText $recentMap)
+        $subUid = Resolve-TargetUid $stripped $rosterText $recentMap $didHydrate
+        if ($subUid) { return $subUid }
+    }
+    # Pass 2: Neu dang Headless va chua hydrate het ten that trong phong, hydrate ngay roi tim lai
+    if ((-not $didHydrate) -and $script:HeadlessAiActive -and [MwHeadlessAiFollower]::IsAlive()) {
+        $needHyd = $hasPlaceholderInRoom
+        if (-not $needHyd -and $script:HeadlessRoomPlayers) {
+            foreach ($hv in $script:HeadlessRoomPlayers.Values) {
+                if ([string]$hv -match '^UID_\d+$') { $needHyd = $true; break }
+            }
+        }
+        try {
+            if ($needHyd -or (-not $rosterText)) {
+                Sync-HeadlessRoomRoster $true
+                if ($script:HeadlessRoomPlayers.Count -gt 0) {
+                    Hydrate-HeadlessRoomNicks (@($script:HeadlessRoomPlayers.Keys))
+                    $freshR = (@($script:HeadlessRoomPlayers.GetEnumerator() | ForEach-Object { "$($_.Key)=$([string]$_.Value -replace '[\|\r\n]', ' ')" }) -join '|')
+                    if ($freshR) {
+                        $retryUid = Resolve-TargetUid $t $freshR $RecentPlayers $true
+                        if ($retryUid) { return $retryUid }
+                    }
+                }
+            }
+        } catch {}
+    }
+    # Pass 3: Tra trong kho 6,650+ acc mw_alts_db.json (cho nguoi ngoai phong hoac ten da luu)
+    if (-not $didHydrate) {
+        try {
+            if ($AltsDbPath -and (Test-Path $AltsDbPath)) {
+                $qDb = if ($stripped) { $stripped } else { $t }
+                if ($qDb.Length -ge 2) {
+                    $dbUid = [MwAltsFastIndex]::FindUidByName($AltsDbPath, $qDb)
+                    if ($dbUid -and $dbUid -match '^\d{5,12}$') { return (Normalize-MwUid $dbUid) }
+                }
+            }
+        } catch {}
     }
     return ""
 }
@@ -3618,12 +3770,14 @@ if (-not ([System.Management.Automation.PSTypeName]'MwAltsFastIndex').Type) {
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Web.Script.Serialization;
 
 public static class MwAltsFastIndex {
     private static Dictionary<string, string> _nickByUid = new Dictionary<string, string>();
+    private static Dictionary<string, List<string>> _prevNicksByUid = new Dictionary<string, List<string>>();
     private static Dictionary<string, List<string>> _ipsByUid = new Dictionary<string, List<string>>();
     private static Dictionary<string, List<string>> _devsByUid = new Dictionary<string, List<string>>();
     private static Dictionary<string, List<string>> _byIp = new Dictionary<string, List<string>>();
@@ -3631,6 +3785,26 @@ public static class MwAltsFastIndex {
     private static DateTime _mtimeUtc = DateTime.MinValue;
     private static DateTime _checkedAtUtc = DateTime.MinValue;
     private static int _total = 0;
+
+    private static string FoldAsciiName(string s) {
+        if (string.IsNullOrEmpty(s)) return "";
+        string norm = s.Replace('\u0111', 'd').Replace('\u0110', 'D').Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(norm.Length);
+        bool lastSp = true;
+        for (int i = 0; i < norm.Length; i++) {
+            char ch = norm[i];
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark) continue;
+            char lc = char.ToLowerInvariant(ch);
+            if ((lc >= 'a' && lc <= 'z') || (lc >= '0' && lc <= '9')) {
+                sb.Append(lc);
+                lastSp = false;
+            } else if (!lastSp) {
+                sb.Append(' ');
+                lastSp = true;
+            }
+        }
+        return sb.ToString().Trim();
+    }
 
     private static void AddMap(Dictionary<string, List<string>> map, string key, string val) {
         List<string> list;
@@ -3656,6 +3830,7 @@ public static class MwAltsFastIndex {
             if (root == null) return _total;
 
             var nickByUid = new Dictionary<string, string>(root.Count);
+            var prevNicksByUid = new Dictionary<string, List<string>>(root.Count);
             var ipsByUid = new Dictionary<string, List<string>>(root.Count);
             var devsByUid = new Dictionary<string, List<string>>(root.Count);
             var byIp = new Dictionary<string, List<string>>(root.Count);
@@ -3669,6 +3844,19 @@ public static class MwAltsFastIndex {
                 if (v.TryGetValue("nick", out oNick) && oNick != null) {
                     string ns = oNick.ToString();
                     if (ns.Length > 0) nickByUid[u] = ns;
+                }
+                object oPrevNicks;
+                if (v.TryGetValue("prev_nicks", out oPrevNicks) && oPrevNicks is IEnumerable) {
+                    List<string> pns = null;
+                    foreach (object pn in (IEnumerable)oPrevNicks) {
+                        if (pn == null) continue;
+                        string s = pn.ToString();
+                        if (s.Length > 0) {
+                            if (pns == null) pns = new List<string>(2);
+                            pns.Add(s);
+                        }
+                    }
+                    if (pns != null) prevNicksByUid[u] = pns;
                 }
                 List<string> uIps = null;
                 List<string> uDevs = null;
@@ -3716,6 +3904,7 @@ public static class MwAltsFastIndex {
                 if (uDevs != null) devsByUid[u] = uDevs;
             }
             _nickByUid = nickByUid;
+            _prevNicksByUid = prevNicksByUid;
             _ipsByUid = ipsByUid;
             _devsByUid = devsByUid;
             _byIp = byIp;
@@ -3724,6 +3913,60 @@ public static class MwAltsFastIndex {
             _mtimeUtc = mt;
         } catch {}
         return _total;
+    }
+
+    public static string GetNick(string path, string uid) {
+        if (string.IsNullOrEmpty(uid)) return "";
+        EnsureLoaded(path, 300.0);
+        string nm;
+        if (_nickByUid.TryGetValue(uid, out nm) && !string.IsNullOrEmpty(nm)) return nm;
+        return "";
+    }
+
+    public static string FindUidByName(string path, string query) {
+        if (string.IsNullOrEmpty(query)) return "";
+        EnsureLoaded(path, 300.0);
+        if (_nickByUid.Count == 0) return "";
+        string qRaw = query.Trim().ToLowerInvariant();
+        string qRawNoSp = qRaw.Replace(" ", "");
+        string qAsc = FoldAsciiName(query);
+        string qAscNoSp = qAsc.Replace(" ", "");
+        if (qRaw.Length < 2 && qAsc.Length < 2) return "";
+
+        string bestU = "";
+        int bestSc = 0;
+        foreach (var kv in _nickByUid) {
+            string u = kv.Key;
+            string n = kv.Value;
+            if (string.IsNullOrEmpty(n)) continue;
+            string nRaw = n.Trim().ToLowerInvariant();
+            string nRawNoSp = nRaw.Replace(" ", "");
+            string nAsc = FoldAsciiName(n);
+            string nAscNoSp = nAsc.Replace(" ", "");
+            int sc = 0;
+            if (nRaw == qRaw || (qRawNoSp.Length >= 2 && nRawNoSp == qRawNoSp)) sc = 600;
+            else if (qAsc.Length >= 2 && (nAsc == qAsc || (qAscNoSp.Length >= 2 && nAscNoSp == qAscNoSp))) sc = 500;
+            else if (qRawNoSp.Length >= 2 && (nRaw.StartsWith(qRaw) || nRawNoSp.StartsWith(qRawNoSp))) sc = 430 - Math.Min(60, Math.Abs(nRawNoSp.Length - qRawNoSp.Length));
+            else if (qAscNoSp.Length >= 2 && (nAsc.StartsWith(qAsc) || nAscNoSp.StartsWith(qAscNoSp))) sc = 400 - Math.Min(60, Math.Abs(nAscNoSp.Length - qAscNoSp.Length));
+            else if (qRawNoSp.Length >= 2 && (nRaw.Contains(qRaw) || nRawNoSp.Contains(qRawNoSp))) sc = 350 - Math.Min(60, Math.Abs(nRawNoSp.Length - qRawNoSp.Length));
+            else if (qAscNoSp.Length >= 2 && (nAsc.Contains(qAsc) || nAscNoSp.Contains(qAscNoSp))) sc = 320 - Math.Min(60, Math.Abs(nAscNoSp.Length - qAscNoSp.Length));
+            if (sc > bestSc) { bestSc = sc; bestU = u; if (sc >= 600) return bestU; }
+        }
+        if (bestSc >= 320) return bestU;
+        foreach (var kv in _prevNicksByUid) {
+            string u = kv.Key;
+            foreach (string n in kv.Value) {
+                if (string.IsNullOrEmpty(n)) continue;
+                string nRaw = n.Trim().ToLowerInvariant();
+                string nAsc = FoldAsciiName(n);
+                int sc = 0;
+                if (nRaw == qRaw) sc = 480;
+                else if (qAsc.Length >= 2 && nAsc == qAsc) sc = 420;
+                else if (qAscNoSp.Length >= 2 && nAsc.Contains(qAsc)) sc = 280;
+                if (sc > bestSc) { bestSc = sc; bestU = u; }
+            }
+        }
+        return bestU;
     }
 
     public static string[] FindMatches(string path, string uid, string ip, string dev, int maxOut, out int totalOut) {
@@ -11037,8 +11280,9 @@ function Invoke-No1001SwarmAttack([string]$kind, [string]$rawTarget, [string]$ar
     if ($tRaw -and $tRaw -notin @("0","all","others","phong","here","loop","giu","treo")) {
         $tNorm = Resolve-TargetUid $tRaw $rosterText $recentMap
         if (-not $tNorm -and $tRaw -match '^\d{5,12}$') { $tNorm = Normalize-MwUid $tRaw }
-    } elseif ($a1 -and $a1 -match '^\d{5,12}$') {
-        $tNorm = Normalize-MwUid $a1
+    } elseif ($a1 -and $a1 -notin @("0","all","others","phong","here","loop","giu","treo","stop","off","tat","botlag","xoanguoi")) {
+        $tNorm = Resolve-TargetUid $a1 $rosterText $recentMap
+        if (-not $tNorm -and $a1 -match '^\d{5,12}$') { $tNorm = Normalize-MwUid $a1 }
     }
 
     $roomArg = ""
@@ -14836,15 +15080,22 @@ while ($true) {
                     $plan = @{ action = "music_play"; target = "0"; arg = $rawSong; arg2 = $mVol; reply = "" }
                 } elseif ($qNorm -match '^(?:khoa|tat|cam|kick|mute)\s*(?:mic|voice)(?:\s+(.+))?$') {
                     $rawM = if ($Matches[1]) { $Matches[1].Trim() } else { "all" }
+                    if ($q.Trim() -match '(?i)^(?:kh[oóòỏõọ]a|t[aắằẳẵặ]t|c[aấầẩẫậ]m|kick|mute)\s*(?:mic|voice)\s+(.+)$') {
+                        $rawM = $Matches[1].Trim()
+                    }
                     $secM = "3600"
-                    if ($rawM -match '^(.+?)\s+(\d{2,4})\s*(?:s|giay)$' -or $rawM -match '^(\d{5,12})\s+(\d{2,4})$') {
+                    if ($rawM -match '(?i)^(.+?)\s+(\d{2,4})\s*(?:s|gi[aâ]y)$' -or $rawM -match '^(\d{5,12})\s+(\d{2,4})$') {
                         $rawM = $Matches[1].Trim()
                         $secM = $Matches[2]
                     }
                     $tgtM = if ($rawM) { Strip-TargetFillers $rawM } else { "all" }
                     $plan = @{ action = "miclock"; target = $tgtM; arg = $secM; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:mo|unmute|tha|bo\s*khoa)\s*(?:mic|voice)(?:\s+(.+))?$') {
-                    $tgtM = if ($Matches[1]) { Strip-TargetFillers $Matches[1].Trim() } else { "all" }
+                    $rawUm = if ($Matches[1]) { $Matches[1].Trim() } else { "all" }
+                    if ($q.Trim() -match '(?i)^(?:m[oởỡợòóỏ]|unmute|th[aả]|b[oỏ]\s*kh[oó]a)\s*(?:mic|voice)\s+(.+)$') {
+                        $rawUm = $Matches[1].Trim()
+                    }
+                    $tgtM = if ($rawUm) { Strip-TargetFillers $rawUm } else { "all" }
                     $plan = @{ action = "micunlock"; target = $tgtM; arg = ""; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:tat|mo)\s*khien(?:\s+ui)?$' -or $qNorm -match '^sua\s*map$') {
                     if (-not (Test-IsOwnerUin $uin)) {
@@ -15648,7 +15899,17 @@ while ($true) {
                                 $replyLines = if ($act -eq "miclock") { @("Thực hiện khóa mic chưa thành công (0/$($victims.Count) người).") } else { @("Thực hiện mở mic chưa thành công (0/$($victims.Count) người).") }
                             } else {
                                 $viaTag = if ($lastMicOut -like "OK_YOUME_KICK*") { " (YouMe kick ${kSecM}s)" } elseif ($lastMicOut -like "OK_YOUME_*") { " (YouMe)" } elseif ($lastMicOut -like "OK_CHATPUSH_*") { " (ChatPush)" } elseif ($lastMicOut -like "OK_GUARD_*") { " (Anti-Mic heal)" } else { "" }
-                                $replyLines = if ($act -eq "miclock") { @("Đã bật khóa mic thành công ($cntM người$viaTag).") } else { @("Đã tắt khóa mic thành công ($cntM người$viaTag).") }
+                                $oneLbl = ""
+                                if ($victims.Count -eq 1) {
+                                    $uOne = [string]$victims[0]
+                                    $nOne = if ($script:HeadlessRoomPlayers.ContainsKey($uOne) -and $script:HeadlessRoomPlayers[$uOne] -notmatch '^UID_\d+$') { [string]$script:HeadlessRoomPlayers[$uOne] } elseif ($RecentPlayers.ContainsKey($uOne) -and $RecentPlayers[$uOne] -notmatch '^UID_\d+$') { [string]$RecentPlayers[$uOne] } else { "" }
+                                    $oneLbl = if ($nOne) { "$nOne ($uOne)" } else { "UID $uOne" }
+                                }
+                                $replyLines = if ($act -eq "miclock") {
+                                    if ($oneLbl) { @("Đã khóa mic $oneLbl thành công$viaTag.") } else { @("Đã bật khóa mic thành công ($cntM người$viaTag).") }
+                                } else {
+                                    if ($oneLbl) { @("Đã mở mic $oneLbl thành công$viaTag.") } else { @("Đã tắt khóa mic thành công ($cntM người$viaTag).") }
+                                }
                             }
                             Write-BridgeLog "[MICLOCK] $act -> $cntM/$($victims.Count) nguoi ($scopeTxt) last=$lastMicOut"
                         }
