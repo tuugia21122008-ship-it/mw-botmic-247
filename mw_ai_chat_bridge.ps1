@@ -14672,7 +14672,14 @@ while ($true) {
                     } elseif ($act -eq "chat_bridge_start") {
                         $cbRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
                         $cbSpoof = if ($plan.arg2) { [string]$plan.arg2 } else { "" }
-                        $cbMsg = Start-AiChatBridge $cbRaw $cbSpoof $roster $RecentPlayers
+                        $cbNorm = (Remove-Diacritics $cbRaw.ToLower()).Trim()
+                        if ($cbNorm -and ($cbNorm -notmatch '\d{5,}') -and ($cbNorm -match 'phong|dong|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|hat|tro\s*chuyen|tim\s*ny|dam\s*cuoi|tu\s*tim')) {
+                            $cbMode = if ($cbNorm -match '\bhat\b|karaoke') { "hat" } elseif ($cbNorm -match 'tro\s*chuyen|tam\s*su|chill') { "chat" } elseif ($cbNorm -match 'dam\s*cuoi|cuoi') { "cuoi" } elseif ($cbNorm -match 'tim\s*ny|to\s*tinh|\bny\b') { "ny" } else { "both" }
+                            $cbCnt = if ($cbNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
+                            $cbMsg = Invoke-FindBusyRoomAndConnect $cbMode "chat" $cbCnt $roster $RecentPlayers
+                        } else {
+                            $cbMsg = Start-AiChatBridge $cbRaw $cbSpoof $roster $RecentPlayers
+                        }
                         $replyLines = @($cbMsg)
                         Write-BridgeLog "[AI-CHATBRIDGE] start raw='$cbRaw' spoof='$cbSpoof' -> $cbMsg"
                     } elseif ($act -eq "chat_bridge_stop") {
@@ -14704,7 +14711,14 @@ while ($true) {
                     } elseif ($act -eq "mic_bridge_start") {
                         $mbRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
                         $mbSpoof = if ($plan.arg2) { [string]$plan.arg2 } else { "" }
-                        $mbMsg = Start-AiMicBridge $mbRaw $mbSpoof $roster $RecentPlayers $false
+                        $mbNorm = (Remove-Diacritics $mbRaw.ToLower()).Trim()
+                        if ($mbNorm -and ($mbNorm -notmatch '\d{5,}') -and ($mbNorm -match 'phong|dong|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|hat|tro\s*chuyen|tim\s*ny|dam\s*cuoi|tu\s*tim')) {
+                            $mbMode = if ($mbNorm -match '\bhat\b|karaoke') { "hat" } elseif ($mbNorm -match 'tro\s*chuyen|tam\s*su|chill') { "chat" } elseif ($mbNorm -match 'dam\s*cuoi|cuoi') { "cuoi" } elseif ($mbNorm -match 'tim\s*ny|to\s*tinh|\bny\b') { "ny" } else { "both" }
+                            $mbCnt = if ($mbNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
+                            $mbMsg = Invoke-FindBusyRoomAndConnect $mbMode "mic" $mbCnt $roster $RecentPlayers
+                        } else {
+                            $mbMsg = Start-AiMicBridge $mbRaw $mbSpoof $roster $RecentPlayers $false
+                        }
                         $replyLines = @($mbMsg)
                         Write-BridgeLog "[AI-MICBRIDGE] start raw='$mbRaw' spoof='$mbSpoof' -> $mbMsg"
                     } elseif ($act -eq "mic_chat_bridge_start") {
