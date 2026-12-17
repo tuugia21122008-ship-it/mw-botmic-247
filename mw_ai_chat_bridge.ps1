@@ -1518,6 +1518,7 @@ public static class MwHeadlessAiFollower {
     public static string GetBotUin() { lock (Sync) { return BotUin ?? ""; } }
     public static string GetOwner()  { lock (Sync) { return RoomOwner ?? ""; } }
     public static string GetRid()    { lock (Sync) { return RoomRid ?? ""; } }
+    public static bool IsCloudRoom() { lock (Sync) { return ReadyFlag && !string.IsNullOrEmpty(RoomRid) && RoomRid.IndexOf('_') >= 0; } }
     public static string GetLastErr(){ lock (Sync) { return LastErr ?? ""; } }
 
     public static string GetYouMeChannel() {
@@ -1670,9 +1671,12 @@ public static class MwHeadlessAiFollower {
         if (string.IsNullOrEmpty(srcU)) srcU = "0";
         RememberSelfSent(clean);
         int id = Interlocked.Increment(ref ReqSeq);
-        // Cloud dedicated servers drop guest HOST_BordCast (BRIDGEBC); always use normal player chat (BRIDGECHAT) in Cloud rooms!
+        // Cloud dedicated servers drop guest HOST_BordCast (BRIDGEBC) and reject #cXXXXXX tags in PB_ChatCH;
+        // always send clean plain UTF-8 via BRIDGECHAT in Cloud rooms!
         bool useBc = asBroadcast && !isCloudRoom;
-        string cmd = (useBc ? "BRIDGEBC " : "BRIDGECHAT ") + "hl" + id + " " + srcU + " " + clean;
+        string sendBody = isCloudRoom ? StripTags(clean) : clean;
+        if (string.IsNullOrEmpty(sendBody)) return false;
+        string cmd = (useBc ? "BRIDGEBC " : "BRIDGECHAT ") + "hl" + id + " " + srcU + " " + sendBody;
         try {
             lock (Sync) {
                 if (InWriter != null) {
@@ -2220,6 +2224,10 @@ function Send-YellowRoomChat([string]$text) {
         $clean = $cut.TrimEnd(' ', ',', ';', ':')
     }
     if (-not $clean) { return $null }
+    if ($script:HeadlessAiActive -and [MwHeadlessAiFollower]::IsCloudRoom()) {
+        $okC = [MwHeadlessAiFollower]::SendChat($clean, $false, "")
+        return @{ ok = $okC; result = $(if ($okC) { "SENT_HEADLESS_CLOUD" } else { "ERR_HEADLESS" }) }
+    }
     $cTag = if ($script:AiChatColorTag) { $script:AiChatColorTag } else { "#cffffff" }
     $tagged = $cTag + (Protect-AntiCensor $clean $cTag)
     if ([Text.Encoding]::UTF8.GetByteCount($tagged) -le 240) {
