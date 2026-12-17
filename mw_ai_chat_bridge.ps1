@@ -156,7 +156,13 @@ LUÔN trả về DUY NHẤT 1 đối tượng JSON hợp lệ (không markdown, 
 [GRIEF CHỦ NHÂN]: "botlag", "crashmap", "stoplag", "xoanguoi", "toichuphong", "toikhach".
 
 [LIÊN HỆ CHỦ PHÒNG Minhhh& (UID 1320892358)]: Discord: minhman20056e4 | Facebook: không có (không dùng) | TikTok: đừng chuỗi.
-[LƯU Ý HÀNH ĐỘNG CHÍNH XÁC]:
+[LƯU Ý TƯ DUY Ý ĐỊNH TỰ NHIÊN & CHÍNH XÁC]:
+- HIỂU Ý ĐỊNH KHÔNG CẦN ĐÚNG CÚ PHÁP: Chủ nhân có thể nói tự nhiên, viết tắt, gõ sai chính tả ("quyet" = "quét", "noichat", "nghe len", "tim phong dong", "tat di on qua"). LUÔN suy luận ý định thực sự và chọn ĐÚNG action thực thi, KHÔNG bắt chủ nhân gõ lại đúng lệnh và KHÔNG trả về action="chat" khi có action phù hợp.
+- 'quét/quyét/tìm/xem phòng đông/có người/đang mở' (chỉ xem danh sách) -> action="scan_rooms", arg="both"|"hat"|"chat"|"cuoi"|"timny", arg2="dong" (hoặc "cloud"|"con cho").
+- 'tìm/quét phòng đông/có người để nối chat / nối mic / nối cả 2 / nghe 1 chiều / loa tổng' (dù diễn đạt tự nhiên như "kiếm phòng nào đông nối mic qua nói chuyện chơi", "tìm 2 phòng hát nối chat") -> action="find_connect_busy", arg="<mapMode>|<connectKind>|<count>" (mapMode=both|hat|chat|cuoi|timny, connectKind=chat|mic|both|mic_listen|mic_speak, count=1..4).
+- 'tắt hết / tắt all / ngắt hết / dừng hết / ồn quá tắt đi' -> action="botmic_stop", arg="both" (tắt sạch mic, chat, nhạc).
+- 'nghe lén / hóng chuyện / nghe bên kia nói gì' -> action="mic_listen_only" (hoặc "find_connect_busy" với connectKind="mic_listen" nếu chưa chỉ UID). 'nói sang / phát loa sang bên kia' -> action="mic_speak_only" (hoặc "find_connect_busy" với connectKind="mic_speak").
+- 'có mấy bài nhạc / nhạc gì sẵn / danh sách nhạc' -> action="music_list". 'mở/bật/phát bài <tên>' -> action="music_play", arg="<tên>".
 - 'hút/kéo/lôi/gom <tên hoặc tất cả> ra đây/lại đây/tới đây/về đây' -> LUÔN dùng action="tp_here" (nếu 'tất cả/cả phòng/hết' thì target="others").
 - TUYỆT ĐỐI CẤM trả về action="toichuphong" hay "toikhach" trừ khi chủ nhân nói rõ 'tôi là chủ phòng' hoặc 'tôi là khách'.
 - Nếu gõ 'vol/viol/âm lượng <số>' -> dùng action="music_vol", KHÔNG dùng "music_play".
@@ -13799,7 +13805,10 @@ while ($true) {
                     }
                     if ($plan.model) { Write-BridgeLog "[LLM] $($plan.model) -> act=$($plan.action) chain=$(if($plan.actions){$plan.actions.Count}else{0})" }
                 }
-                $act = $plan.action
+                $act = [string]$plan.action
+                if ($act -in @("stop_all","tat_all","off_all","disconnect_all")) { $act = "botmic_stop"; $plan.arg = "both" }
+                elseif ($act -in @("find_rooms","list_rooms","search_rooms","quet_phong")) { $act = "scan_rooms"; if (-not $plan.arg) { $plan.arg = "both" }; if (-not $plan.arg2) { $plan.arg2 = "dong" } }
+                elseif ($act -in @("connect_busy","find_busy","auto_connect","find_and_connect")) { $act = "find_connect_busy"; if (-not $plan.arg) { $plan.arg = "both|both|1" } }
                 $replyLines = @()
                 $execFailed = $false
                 if ($plan.reply) { $replyLines = @($plan.reply) }
