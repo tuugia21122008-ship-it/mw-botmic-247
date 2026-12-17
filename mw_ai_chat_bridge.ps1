@@ -9580,10 +9580,13 @@ $script:MapPresetHat = @(
     @{ id = "38608769924054"; name = "Hát (new) [2.9]" }
 )
 $script:MapPresetChat = @(
-    @{ id = "47164269242887"; name = "Map tìm ny" },
-    @{ id = "58348330491883"; name = "map tỏ tình 2" },
     @{ id = "79363677503906"; name = "Làng Chill" },
     @{ id = "65516503420009"; name = "Trò Chuyện 3" },
+    @{ id = "58017706795760"; name = "Trò chuyện" },
+    @{ id = "84775362482925"; name = "trò chuyện" },
+    @{ id = "64829531702860"; name = "Trò Chuyện Bee" },
+    @{ id = "48968188770383"; name = "tâm sự:3" },
+    @{ id = "69326224032637"; name = "Nói chuyện" },
     @{ id = "76906829128475"; name = "Trò chuyện New" }
 )
 $script:MapPresetCuoi = @(
@@ -9595,7 +9598,11 @@ $script:MapPresetNy = @(
     @{ id = "47164269242887"; name = "Map tìm ny" },
     @{ id = "58348330491883"; name = "map tỏ tình 2" },
     @{ id = "42985237382659"; name = "Tìm Ny (new)" },
-    @{ id = "29035155168722"; name = "kiếm ny" }
+    @{ id = "29035155168722"; name = "kiếm ny" },
+    @{ id = "69111518535659"; name = "map tỏ tình" },
+    @{ id = "64211056412236"; name = "Tìm Bồ Yêu" },
+    @{ id = "3488832987555";  name = "tìm ny và hẹn hò" },
+    @{ id = "93438310578821"; name = "Tìm Ny :))" }
 )
 
 function Get-ScanPresetMaps([string]$mode = "both") {
