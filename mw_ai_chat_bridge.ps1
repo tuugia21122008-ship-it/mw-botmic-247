@@ -10554,12 +10554,26 @@ function Invoke-MwSendMode([string]$mode, [string]$uid) {
     $uid = Normalize-MwUid $uid
     if (-not ($uid -match '^\d{5,}$') -or -not (Test-Path $MwProfileExe)) { return "ERR_UID" }
     try {
-        $null = (& $MwProfileExe --send $mode $uid 2>$null)
-        if ($LASTEXITCODE -ne 0) { return "ERR_SEND_${mode}:exit=$LASTEXITCODE" }
+        $outLines = @(& $MwProfileExe --send $mode $uid 2>$null)
+        $ec = $LASTEXITCODE
+        $outStr = ($outLines -join " ").Trim()
+        if ($ec -ne 0) { return "ERR_SEND_${mode}:exit=$ec ($outStr)" }
         return "OK_SEND_${mode}:$uid"
     } catch {
         return "ERR_SEND_${mode}"
     }
+}
+
+function Invoke-MwKickCombo([string]$uid) {
+    $uid = Normalize-MwUid $uid
+    if (-not ($uid -match '^\d{5,}$') -or -not (Test-Path $MwProfileExe)) { return "ERR_UID" }
+    $rKick = Invoke-MwSendMode "kick" $uid
+    $rCap  = Invoke-MwSendMode "capture" $uid
+    $rOv   = Invoke-MwSendMode "overflow" $uid
+    if ($rKick -like "OK_*" -or $rCap -like "OK_*" -or $rOv -like "OK_*") {
+        return "OK_KICK_COMBO:$uid (kick=$($rKick -like 'OK_*'),cap=$($rCap -like 'OK_*'),ov=$($rOv -like 'OK_*'))"
+    }
+    return "ERR_KICK_COMBO:$rKick"
 }
 
 # Doc danh sach UID dang bi khoa mom tu Lua _G._mw_chatmute_orig (song sot qua ca restart daemon)
@@ -13429,7 +13443,7 @@ while ($true) {
                         if (-not $AutoKickLast.ContainsKey($eu) -or ($nowAk - $AutoKickLast[$eu]).TotalSeconds -ge 6.0) {
                             $AutoKickLast[$eu] = $nowAk
                             $euNick = [string]$script:HeadlessRoomPlayers[$eu]
-                            $akRes = Invoke-MwSendMode "kick" $eu
+                            $akRes = Invoke-MwKickCombo $eu
                             if ($akRes -like "OK_*") { $script:HeadlessRoomPlayers.Remove($eu) }
                             Write-BridgeLog "[AUTOKICK-HEADLESS] kicked $eu ($euNick) -> $akRes"
                         }
@@ -15104,7 +15118,7 @@ while ($true) {
                         } else {
                             $execRes = if ($script:HeadlessAiActive) { $null } else { Invoke-RoomAction "kick" $uin $tNorm $plan.arg $plan.arg2 }
                             $luaStr = if ($execRes -and $execRes.result) { [string]$execRes.result } else { $(if ($script:HeadlessAiActive) { "skip_headless" } else { "ERR_IPC" }) }
-                            $mwRes = if ($tNorm -match '^\d{5,}$') { Invoke-MwSendMode "kick" $tNorm } else { "skip" }
+                            $mwRes = if ($tNorm -match '^\d{5,}$') { Invoke-MwKickCombo $tNorm } else { "skip" }
                             Write-BridgeLog "[EXEC] action=kick target=$tNorm arg=$($plan.arg) -> lua=$luaStr mw=$mwRes"
                             if (($luaStr -eq "OK_KICK:0" -or $luaStr -match '^ERR' -or $luaStr -eq "skip_headless") -and ($mwRes -eq "skip" -or $mwRes -match '^ERR')) {
                                 $execFailed = $true
@@ -15332,7 +15346,7 @@ while ($true) {
                             } elseif ($sAct -eq "kick") {
                                 if ($script:HeadlessAiActive) {
                                     if ($sTgt -match '^\d{5,}$' -and (-not (Test-IsOwnerUin $sTgt))) {
-                                        $mwK = Invoke-MwSendMode "kick" $sTgt
+                                        $mwK = Invoke-MwKickCombo $sTgt
                                         if ($mwK -like "OK_*") { $chainExecuted++ } else { $chainFailed.Add("kick($sTgt)") }
                                         Write-BridgeLog "[CHAIN #$si] kick $sTgt -> headless_cp=$mwK"
                                     } else {
@@ -15341,7 +15355,7 @@ while ($true) {
                                     }
                                 } elseif ($sTgt -and (-not (Test-IsOwnerUin $sTgt))) {
                                     $kr = Invoke-RoomAction "kick" $uin $sTgt $step.arg $step.arg2
-                                    $mwK = if ($sTgt -match '^\d{5,}$') { Invoke-MwSendMode "kick" $sTgt } else { "skip" }
+                                    $mwK = if ($sTgt -match '^\d{5,}$') { Invoke-MwKickCombo $sTgt } else { "skip" }
                                     $krStr = if ($kr -and $kr.result) { [string]$kr.result } else { "ERR_IPC" }
                                     if (($krStr -eq "OK_KICK:0" -or $krStr -match '^ERR') -and ($mwK -eq "skip" -or $mwK -match '^ERR')) {
                                         $chainFailed.Add("kick($sTgt)")
