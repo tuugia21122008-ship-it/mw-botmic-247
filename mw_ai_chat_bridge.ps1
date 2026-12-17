@@ -1985,25 +1985,7 @@ function Register-LocalGuardUidFile([string]$uid, [int]$procId) {
     if (-not ($uid -match '^\d{5,12}$') -or $procId -le 0) { return }
     try {
         $baseDirA = if ($script:BridgeDir) { $script:BridgeDir } else { "C:\Users\PC\Desktop\mw_bot_cpp" }
-        $ufPath = Join-Path $baseDirA "mw_local_music_uid.txt"
-        $keep = New-Object System.Collections.Generic.List[string]
-        if (Test-Path $ufPath) {
-            foreach ($ln in @(Get-Content $ufPath -ErrorAction SilentlyContinue)) {
-                $t = ([string]$ln).Trim()
-                $parts = $t -split '\|'
-                if ($parts.Count -lt 2) { continue }
-                $ou = $parts[0].Trim(); $op = 0
-                if (-not [int]::TryParse($parts[1].Trim(), [ref]$op) -or $op -le 0) { continue }
-                if ($op -eq $procId -and $ou -eq $uid) { continue }
-                try {
-                    $pr = [System.Diagnostics.Process]::GetProcessById($op)
-                    if ($pr -and (-not $pr.HasExited)) { $keep.Add("$ou|$op") }
-                    if ($pr) { $pr.Dispose() }
-                } catch {}
-            }
-        }
-        $keep.Add("$uid|$procId")
-        [IO.File]::WriteAllText($ufPath, (($keep.ToArray() -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+        [MwAiVoiceRunner]::RegisterLocalGuardUid($baseDirA, $uid, $procId)
     } catch {}
 }
 
@@ -5239,7 +5221,11 @@ public static class MwAiVoiceRunner {
     public static void RegisterLocalGuardUid(string dirPath, string uid, int pid) {
         if (string.IsNullOrEmpty(dirPath) || string.IsNullOrEmpty(uid) || pid <= 0) return;
         lock (_uidFileLk) {
+            bool taken = false;
+            Mutex mx = null;
             try {
+                mx = new Mutex(false, "Local\\MwLocalMusicUidLock");
+                try { taken = mx.WaitOne(2000); } catch (AbandonedMutexException) { taken = true; }
                 string path = Path.Combine(dirPath, "mw_local_music_uid.txt");
                 var keep = new List<string>();
                 if (File.Exists(path)) {
@@ -5260,7 +5246,50 @@ public static class MwAiVoiceRunner {
                 }
                 keep.Add(uid + "|" + pid.ToString());
                 File.WriteAllText(path, string.Join("\r\n", keep.ToArray()) + "\r\n", new UTF8Encoding(false));
-            } catch {}
+            } catch {} finally {
+                if (mx != null) {
+                    if (taken) { try { mx.ReleaseMutex(); } catch {} }
+                    try { mx.Dispose(); } catch {}
+                }
+            }
+        }
+    }
+
+    public static void PruneLocalGuardUids(string dirPath) {
+        if (string.IsNullOrEmpty(dirPath)) return;
+        lock (_uidFileLk) {
+            bool taken = false;
+            Mutex mx = null;
+            try {
+                mx = new Mutex(false, "Local\\MwLocalMusicUidLock");
+                try { taken = mx.WaitOne(2000); } catch (AbandonedMutexException) { taken = true; }
+                string path = Path.Combine(dirPath, "mw_local_music_uid.txt");
+                if (!File.Exists(path)) return;
+                var keep = new List<string>();
+                foreach (string raw in File.ReadAllLines(path)) {
+                    string ln = (raw ?? "").Trim();
+                    int bar = ln.IndexOf('|');
+                    if (bar <= 0) continue;
+                    string oldU = ln.Substring(0, bar).Trim();
+                    int oldPid = 0;
+                    if (!int.TryParse(ln.Substring(bar + 1).Trim(), out oldPid) || oldPid <= 0) continue;
+                    try {
+                        using (var pr = Process.GetProcessById(oldPid)) {
+                            if (!pr.HasExited) keep.Add(oldU + "|" + oldPid.ToString());
+                        }
+                    } catch {}
+                }
+                if (keep.Count > 0) {
+                    File.WriteAllText(path, string.Join("\r\n", keep.ToArray()) + "\r\n", new UTF8Encoding(false));
+                } else {
+                    try { File.Delete(path); } catch {}
+                }
+            } catch {} finally {
+                if (mx != null) {
+                    if (taken) { try { mx.ReleaseMutex(); } catch {} }
+                    try { mx.Dispose(); } catch {}
+                }
+            }
         }
     }
     private static Process _proc = null;
@@ -10812,10 +10841,10 @@ function Invoke-No1001SwarmAttack([string]$kind, [string]$rawTarget, [string]$ar
     $readTask = $null
     while ($swW.ElapsedMilliseconds -lt 6500) {
         if ($null -eq $readTask) {
-            if ($proc.HasExited) { break }
             $readTask = $proc.StandardOutput.ReadLineAsync()
         }
-        if ($readTask.Wait(400)) {
+        $remMs = [int][Math]::Max(50, [Math]::Min(400, 6500 - $swW.ElapsedMilliseconds))
+        if ($readTask.Wait($remMs)) {
             $ln = $readTask.Result
             $readTask = $null
             if ($null -eq $ln) { break }
@@ -10824,11 +10853,17 @@ function Invoke-No1001SwarmAttack([string]$kind, [string]$rawTarget, [string]$ar
                 break
             }
         } elseif ($proc.HasExited) {
-            if ($readTask.Wait(300)) {
+            if ($readTask.Wait(500)) {
                 $ln = $readTask.Result
-                if ($ln -and $ln.StartsWith($tagPref)) { $resLine = $ln.Substring($tagPref.Length).Trim() }
+                $readTask = $null
+                if ($null -eq $ln) { break }
+                if ($ln.StartsWith($tagPref)) {
+                    $resLine = $ln.Substring($tagPref.Length).Trim()
+                    break
+                }
+            } else {
+                break
             }
-            break
         }
     }
     $jRes = $null
@@ -11033,7 +11068,12 @@ public static class MwMusicPlayer {
     }
 
     private static void RegisterLocalMusicUid(string baseDir, long uid, int pid) {
+        if (string.IsNullOrEmpty(baseDir) || uid <= 0 || pid <= 0) return;
+        bool taken = false;
+        System.Threading.Mutex mx = null;
         try {
+            mx = new System.Threading.Mutex(false, "Local\\MwLocalMusicUidLock");
+            try { taken = mx.WaitOne(2000); } catch (System.Threading.AbandonedMutexException) { taken = true; }
             string path = Path.Combine(baseDir, "mw_local_music_uid.txt");
             var keep = new List<string>();
             if (File.Exists(path)) {
@@ -11054,7 +11094,12 @@ public static class MwMusicPlayer {
             }
             keep.Add(uid.ToString() + "|" + pid.ToString());
             File.WriteAllText(path, string.Join("\r\n", keep.ToArray()) + "\r\n", new UTF8Encoding(false));
-        } catch {}
+        } catch {} finally {
+            if (mx != null) {
+                if (taken) { try { mx.ReleaseMutex(); } catch {} }
+                try { mx.Dispose(); } catch {}
+            }
+        }
     }
     private static readonly ConcurrentQueue<string> _notices = new ConcurrentQueue<string>();
     private static Process _voiceProc = null;
@@ -12049,34 +12094,20 @@ function Stop-AllAiMusic {
             Where-Object { $_.CommandLine -like '*--play*' })
         foreach ($ep in $extPlays) {
             try {
-                Stop-Process -Id $ep.ProcessId -Force -ErrorAction SilentlyContinue
+                $epProc = $null
+                try { $epProc = [System.Diagnostics.Process]::GetProcessById([int]$ep.ProcessId) } catch {}
+                if ($epProc) {
+                    try { if (-not $epProc.HasExited) { $epProc.Kill() } } catch {}
+                    try { [void]$epProc.WaitForExit(500) } catch {}
+                    try { $epProc.Dispose() } catch {}
+                } else {
+                    Stop-Process -Id $ep.ProcessId -Force -ErrorAction SilentlyContinue
+                }
                 $killed++
             } catch {}
         }
     } catch {}
-    try {
-        $uidFile = Join-Path $script:BridgeDir "mw_local_music_uid.txt"
-        if (Test-Path $uidFile) {
-            $keep = New-Object System.Collections.Generic.List[string]
-            foreach ($ln in @(Get-Content $uidFile -ErrorAction SilentlyContinue)) {
-                $t = ([string]$ln).Trim()
-                $parts = $t -split '\|'
-                if ($parts.Count -lt 2) { continue }
-                $uPid = 0
-                if (-not [int]::TryParse($parts[1].Trim(), [ref]$uPid) -or $uPid -le 0) { continue }
-                try {
-                    $pr = [System.Diagnostics.Process]::GetProcessById($uPid)
-                    if ($pr -and (-not $pr.HasExited)) { $keep.Add("$($parts[0].Trim())|$uPid") }
-                    if ($pr) { $pr.Dispose() }
-                } catch {}
-            }
-            if ($keep.Count -gt 0) {
-                [IO.File]::WriteAllText($uidFile, (($keep.ToArray() -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
-            } else {
-                Remove-Item -Path $uidFile -Force -ErrorAction SilentlyContinue
-            }
-        }
-    } catch {}
+    try { [MwAiVoiceRunner]::PruneLocalGuardUids($script:BridgeDir) } catch {}
     return $killed
 }
 
@@ -14208,21 +14239,21 @@ while ($true) {
                     $plan = @{ action = "mic_speak_only"; target = "0"; arg = $Matches[1].Trim(); arg2 = "add"; reply = "" }
                 } elseif ($qNorm -match '^\??(?:loa\s*tong|loatong|phat\s*mic|phatmic|phat\s*loa|noi\s*\d+\s*(?:map|phong)|noi)\s+(?:them|add)\s+(.+)$' -and $Matches[1] -notmatch '^(?:chat|mic|chuyen|phong|nhac)\b') {
                     $plan = @{ action = "mic_speak_only"; target = "0"; arg = $Matches[1].Trim(); arg2 = "add"; reply = "" }
-                } elseif ($qNorm -match '(?:qu(?:ye|e)t\s*phong|tim\s*phong|san\s*phong|loc\s*phong).*(?:noi\s*chat|noichat|noi\s*mic|noimic|noi\s*(?:ca\s*2|ca\s*hai|full)|nghe\s*1\s*chieu|chi\s*nghe|loa\s*tong|noi\s*1\s*chieu|noi\s*thoai)' -or $qNorm -match '^\??(?:(?:bat|mo)\s+)?(?:noi\s*(?:chat|mic|ca\s*2|ca\s*hai|full|1\s*chieu)|noichat|noimic|nghe\s*1\s*chieu|chi\s*nghe|loa\s*tong|loatong)\s+(?:(?:\d+\s+)?phong\s+(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random|hat|tro\s*chuyen|tam\s*su|chill|dam\s*cuoi|cuoi|tim\s*ny|to\s*tinh)|(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random)\b)') {
+                } elseif ($qNorm -match '(?:qu(?:ye|e)t\s*phong|tim\s*phong|san\s*phong|loc\s*phong).*(?:noi\s*chat|noichat|noi\s*mic|noimic|noi\s*(?:ca\s*2|ca\s*hai|full)|nghe\s*1\s*chieu|chi\s*nghe|loa\s*tong|noi\s*1\s*chieu|noi\s*thoai)' -or $qNorm -match '^\??(?:(?:bat|mo)\s+)?(?:noi\s*(?:chat|mic|ca\s*2|ca\s*hai|full|1\s*chieu)|noichat|noimic|nghe\s*1\s*chieu|chi\s*nghe|loa\s*tong|loatong)\s+(?:(?:\d+\s+)?(?:phong|map)\s+(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random|hat|karaoke|tro\s*chuyen|tam\s*su|chill|dam\s*cuoi|cuoi|tim\s*ny|to\s*tinh|ny)|(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random)\b)' -or $qNorm -match '^\??(?:(?:bat|mo)\s+)?noi\s+[2-4]\s+(?:phong|map)\s+(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random|hat|karaoke|tro\s*chuyen|tam\s*su|chill|dam\s*cuoi|cuoi|tim\s*ny|to\s*tinh|ny)\b') {
                     $fcMap = "both"
                     if ($qNorm -match '\b(dam\s*cuoi|cuoi|ket\s*hon)\b') { $fcMap = "cuoi" }
-                    elseif ($qNorm -match '\b(tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho)\b') { $fcMap = "timny" }
+                    elseif ($qNorm -match '\b(tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho|ny)\b') { $fcMap = "timny" }
                     elseif ($qNorm -match '\b(hat|karaoke)\b') { $fcMap = "hat" }
                     elseif ($qNorm -match '\b(tro\s*chuyen|tam\s*su|chill)\b') { $fcMap = "chat" }
                     elseif ($qNorm -match '\b(\d{10,18})\b') { $fcMap = $Matches[1] }
                     $fcKind = "both"
                     if ($qNorm -match '(?:noi\s*(?:ca\s*2|ca\s*hai|full)|mic\s*(?:va|voi|\+|&)\s*chat|chat\s*(?:va|voi|\+|&)\s*mic)') { $fcKind = "both" }
                     elseif ($qNorm -match '(?:nghe\s*1\s*chieu|chi\s*nghe)') { $fcKind = "mic_listen" }
-                    elseif ($qNorm -match '(?:loa\s*tong|loatong|noi\s*1\s*chieu)') { $fcKind = "mic_speak" }
+                    elseif ($qNorm -match '(?:loa\s*tong|loatong|noi\s*1\s*chieu)|^\??(?:(?:bat|mo)\s+)?noi\s+[2-4]\s+(?:phong|map)\b') { $fcKind = "mic_speak" }
                     elseif ($qNorm -match '(?:noi\s*chat|noichat)') { $fcKind = "chat" }
                     elseif ($qNorm -match '(?:noi\s*mic|noimic|noi\s*thoai)') { $fcKind = "mic" }
                     $fcCnt = 1
-                    if ($qNorm -match '\b([2-4])\s*(?:phong|map)\b' -or $qNorm -match '(?:chat|mic|full|tong|chieu)\s+([2-4])\b') { $fcCnt = [int]$Matches[1] }
+                    if ($qNorm -match '(?<!\bca\s+)\b([2-4])\s*(?:phong|map)\b' -or $qNorm -match '(?:chat|mic|full|tong|chieu)\s+([2-4])\b') { $fcCnt = [int]$Matches[1] }
                     $plan = @{ action = "find_connect_busy"; target = "0"; arg = "$fcMap|$fcKind|$fcCnt"; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^\??(?:(?:bat|mo|lam(?:\s+cai)?|chay)\s+)?\??(?:noi\s*(?:cung\s*luc(?:\s+(?:het|ca|toan\s*bo))?(?:\s+\d+\s*(?:map|phong))?|het(?:\s+(?:ca\s*)?\d*\s*(?:map|phong))?|ca\s*\d+\s*(?:map|phong)|toan\s*bo(?:\s+\d*\s*(?:map|phong))?|tat\s*ca(?:\s+\d*\s*(?:map|phong))?|\d+\s*(?:map|phong)|1\s*chieu|mot\s*chieu|sang)|noi4map|loa\s*tong|loatong|phat\s*mic(?:\s+(?:het|ca|cung\s*luc|\d+\s*(?:map|phong)))?|phatmic|phat\s*loa(?:\s+(?:tong|het|ca|\d+\s*(?:map|phong)))?)(?:\s+(.+))?$') {
                     $spRaw = if ($Matches[1]) { $Matches[1].Trim() } else { "" }
@@ -14263,7 +14294,7 @@ while ($true) {
                 } elseif ($qNorm -match '^(?:qu(?:ye|e)t\s*phong|tim\s*phong|san\s*phong|xem\s*phong(?:\s*dong|\s*co\s*nguoi|\s*dang\s*mo)?|phong\s*(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|dang\s*mo))(?:\s+(.+))?$') {
                     $scMap = "both"
                     if ($qNorm -match '\b(dam\s*cuoi|cuoi|ket\s*hon)\b') { $scMap = "cuoi" }
-                    elseif ($qNorm -match '\b(tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho)\b') { $scMap = "timny" }
+                    elseif ($qNorm -match '\b(tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho|ny)\b') { $scMap = "timny" }
                     elseif ($qNorm -match '\b(hat|karaoke)\b') { $scMap = "hat" }
                     elseif ($qNorm -match '\b(tro\s*chuyen|tam\s*su|chill|chat)\b') { $scMap = "chat" }
                     elseif ($qNorm -match '\b(\d{10,18})\b') { $scMap = $Matches[1] }
@@ -14273,7 +14304,7 @@ while ($true) {
                     elseif ($qNorm -match '\b(khoa|co\s*mk)\b') { $scFilter = "khoa" }
                     elseif ($qNorm -match '\b(tat\s*ca|all)\b') { $scFilter = "" }
                     $plan = @{ action = "scan_rooms"; target = "0"; arg = $scMap; arg2 = $scFilter; reply = "" }
-                } elseif ($qNorm -match '(?:ket\s*noi|noi|vao|nghe|bat|\??botmic(?:\s*de)?|\??bot\s*mic(?:\s*de)?|\??botchat(?:\s*de)?|doc\s*chat|xem\s*chat).*(?:phong\s*(?:hat\s*|tro\s*chuyen\s*|chat\s*)?(?:dong(?:\s*nhat)?|full(?:\s*slot)?|day(?:\s*slot|\s*nguoi)?)|(?:dong(?:\s*nhat)?|full(?:\s*slot)?|day(?:\s*slot|\s*nguoi)?))[\s''".,!?]*$' -or $qNorm -match '^(?:phong\s*)?(?:dong(?:\s*nhat)?|full\s*slot|day\s*slot|phong\s*full)(?:\s+(?:hat|tro\s*chuyen|chat))?[\s''".,!?]*$') {
+                } elseif ($qNorm -match '^\??(?:(?:ket\s*noi|noi|vao|nghe|bat|botmic(?:\s*de)?|bot\s*mic(?:\s*de)?|botchat(?:\s*de)?|doc\s*chat|xem\s*chat)(?:\s+(?:vao|toi|den))?\s+)?(?:phong\s+(?:(?:hat|karaoke|tro\s*chuyen|tam\s*su|chill|chat|dam\s*cuoi|cuoi|tim\s*ny)\s+)?(?:dong\s+(?:nhat|nguoi)|full(?:\s*slot)?|day\s+(?:slot|nguoi))|(?:phong\s+)?(?:full\s*slot|day\s*slot|day\s*nguoi|phong\s+full))(?:\s+(?:hat|karaoke|tro\s*chuyen|tam\s*su|chill|chat|dam\s*cuoi|cuoi|tim\s*ny))?[\s''".,!?]*$') {
                     $cfMode = "both"
                     if ($qNorm -match '\b(hat|karaoke)\b') { $cfMode = "hat" }
                     elseif ($qNorm -match '\b(tro\s*chuyen|tam\s*su|chill)\b') { $cfMode = "chat" }
@@ -15023,7 +15054,7 @@ while ($true) {
                         $cbRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
                         $cbSpoof = if ($plan.arg2) { [string]$plan.arg2 } else { "" }
                         $cbNorm = (Remove-Diacritics $cbRaw.ToLower()).Trim()
-                        if ($cbNorm -and ($cbNorm -notmatch '\d{5,}') -and ($cbNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b')) {
+                        if ($cbNorm -and ($cbNorm -notmatch '\d{5,}') -and ($cbNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b|\bmap\s+(?:hat|karaoke|chill|ny|cuoi|dong(?:\s*nguoi|\s*nhat)?)\b')) {
                             $cbMode = if ($cbNorm -match '\bhat\b|karaoke') { "hat" } elseif ($cbNorm -match '\b(?:tro\s*chuyen|tam\s*su|chill)\b') { "chat" } elseif ($cbNorm -match '\b(?:dam\s*cuoi|cuoi)\b') { "cuoi" } elseif ($cbNorm -match '\b(?:tim\s*ny|to\s*tinh|ny)\b') { "ny" } else { "both" }
                             $cbCnt = if ($cbNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
                             $cbMsg = Invoke-FindBusyRoomAndConnect $cbMode "chat" $cbCnt $roster $RecentPlayers
@@ -15045,7 +15076,7 @@ while ($true) {
                         $spRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
                         $spFlag = if ($plan.arg2) { [string]$plan.arg2 } else { "" }
                         $spNorm = (Remove-Diacritics $spRaw.ToLower()).Trim()
-                        if ($spNorm -and ($spNorm -notmatch '\d{5,}') -and ($spNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b')) {
+                        if ($spNorm -and ($spNorm -notmatch '\d{5,}') -and ($spNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b|\bmap\s+(?:hat|karaoke|chill|ny|cuoi|dong(?:\s*nguoi|\s*nhat)?)\b')) {
                             $spMode = if ($spNorm -match '\bhat\b|karaoke') { "hat" } elseif ($spNorm -match '\b(?:tro\s*chuyen|tam\s*su|chill)\b') { "chat" } elseif ($spNorm -match '\b(?:dam\s*cuoi|cuoi)\b') { "cuoi" } elseif ($spNorm -match '\b(?:tim\s*ny|to\s*tinh|ny)\b') { "ny" } else { "both" }
                             $spCnt = if ($spNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
                             $spMsg = Invoke-FindBusyRoomAndConnect $spMode "mic_speak" $spCnt $roster $RecentPlayers
@@ -15058,7 +15089,7 @@ while ($true) {
                         $loRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
                         $loFlag = if ($plan.arg2) { [string]$plan.arg2 } else { "" }
                         $loNorm = (Remove-Diacritics $loRaw.ToLower()).Trim()
-                        if ($loNorm -and ($loNorm -notmatch '\d{5,}') -and ($loNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b')) {
+                        if ($loNorm -and ($loNorm -notmatch '\d{5,}') -and ($loNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b|\bmap\s+(?:hat|karaoke|chill|ny|cuoi|dong(?:\s*nguoi|\s*nhat)?)\b')) {
                             $loMode = if ($loNorm -match '\bhat\b|karaoke') { "hat" } elseif ($loNorm -match '\b(?:tro\s*chuyen|tam\s*su|chill)\b') { "chat" } elseif ($loNorm -match '\b(?:dam\s*cuoi|cuoi)\b') { "cuoi" } elseif ($loNorm -match '\b(?:tim\s*ny|to\s*tinh|ny)\b') { "ny" } else { "both" }
                             $loCnt = if ($loNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
                             $loMsg = Invoke-FindBusyRoomAndConnect $loMode "mic_listen" $loCnt $roster $RecentPlayers
@@ -15076,7 +15107,7 @@ while ($true) {
                         $mbRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
                         $mbSpoof = if ($plan.arg2) { [string]$plan.arg2 } else { "" }
                         $mbNorm = (Remove-Diacritics $mbRaw.ToLower()).Trim()
-                        if ($mbNorm -and ($mbNorm -notmatch '\d{5,}') -and ($mbNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b')) {
+                        if ($mbNorm -and ($mbNorm -notmatch '\d{5,}') -and ($mbNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b|\bmap\s+(?:hat|karaoke|chill|ny|cuoi|dong(?:\s*nguoi|\s*nhat)?)\b')) {
                             $mbMode = if ($mbNorm -match '\bhat\b|karaoke') { "hat" } elseif ($mbNorm -match '\b(?:tro\s*chuyen|tam\s*su|chill)\b') { "chat" } elseif ($mbNorm -match '\b(?:dam\s*cuoi|cuoi)\b') { "cuoi" } elseif ($mbNorm -match '\b(?:tim\s*ny|to\s*tinh|ny)\b') { "ny" } else { "both" }
                             $mbCnt = if ($mbNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
                             $mbMsg = Invoke-FindBusyRoomAndConnect $mbMode "mic" $mbCnt $roster $RecentPlayers
@@ -15088,7 +15119,7 @@ while ($true) {
                     } elseif ($act -eq "mic_chat_bridge_start") {
                         $mcRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
                         $mcNorm = (Remove-Diacritics $mcRaw.ToLower()).Trim()
-                        if ($mcNorm -and ($mcNorm -notmatch '\d{5,}') -and ($mcNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b')) {
+                        if ($mcNorm -and ($mcNorm -notmatch '\d{5,}') -and ($mcNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b|\bmap\s+(?:hat|karaoke|chill|ny|cuoi|dong(?:\s*nguoi|\s*nhat)?)\b')) {
                             $mcMode = if ($mcNorm -match '\bhat\b|karaoke') { "hat" } elseif ($mcNorm -match '\b(?:tro\s*chuyen|tam\s*su|chill)\b') { "chat" } elseif ($mcNorm -match '\b(?:dam\s*cuoi|cuoi)\b') { "cuoi" } elseif ($mcNorm -match '\b(?:tim\s*ny|to\s*tinh|ny)\b') { "ny" } else { "both" }
                             $mcCnt = if ($mcNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
                             $mcMsg = Invoke-FindBusyRoomAndConnect $mcMode "both" $mcCnt $roster $RecentPlayers

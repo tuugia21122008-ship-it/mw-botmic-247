@@ -19,11 +19,7 @@
     "voice_chat": "1581009804816556195",
     "watch": "1583104003095527454"
   },
-  "dashboards": {
-    "voice_chat": "1579454645112283290"
-  },
+  "dashboards": {},
   "guild_id": "1486965251818913932",
-  "provisioned": true,
-  "setup_prompt_channel_id": "1486965252368105524",
-  "setup_prompt_message_id": "1579451651104837774"
+  "provisioned": true
 }
