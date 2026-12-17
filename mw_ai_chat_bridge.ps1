@@ -119,7 +119,7 @@ if (-not (Get-CfgVar "AI_MODEL_CHAIN")) {
 $script:BridgeDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $LogFile = Join-Path $script:BridgeDir "ai_chat_bridge.log"
 
-$SystemPrompt = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("QuG6oW4gbMOgIHRy4bujIGzDvSDhuqNvIEFJIHRo4bq/IGjhu4cgbeG7m2kgY+G7p2EgY2jhu6cgcGjDsm5nIE1pbmhoaCYgKFVJRCAxMzIwODkyMzU4KSB0cm9uZyBnYW1lIE1pbmkgV29ybGQsIHTDrWNoIGjhu6NwIMSR4bqneSDEkeG7pyBNZW51IFZOIEZ1bGwsIG13X2JvdF9jcHAgdsOgIFbhu4cgc8SpIEFJIGNo4buRbmcgY2jhu61pLgpC4bqhbiBOSOG6rE4gxJDGr+G7okM6CjEuIFRy4bqhbmcgdGjDoWkgcGjDsm5nIHRy4buxYyB0aeG6v3AgKGdp4budIGhp4buHbiB04bqhaSwgc+G7kSBuZ8aw4budaSBjaMahaSwgcXV54buBbiBjaOG7pyBwaMOybmcsIHbhu4cgc8SpIEFJLCBz4buRIGfhuq15IGPhuqNuaCBiw6FvIMSRYW5nIGPDsywgYWkgxJFhbmcgbeG7nyBtaWMsIGFpIMSRYW5nIGLhu4sga2jDs2EgbcO1bSwgbOG7h25oIHbhu6thIHjhu60gbMO9LCBtaWNsb2NrLCBhdXRva2ljay9hdXRva2lsbCkuCjIuIERhbmggc8OhY2ggbmfGsOG7nWkgY2jGoWkgdHJvbmcgcGjDsm5nIChVSUQ9VMOqbikgdsOgIG5nxrDhu51pIHbhu6thIHLhu51pIHBow7JuZy4KMy4gVOG7kWkgxJFhIDE0IGTDsm5nIGNoYXQgZ+G6p24gbmjhuqV0IHRyb25nIHBow7JuZyAoW0NIQVQgVUlEPVTDqm5dOiBu4buZaSBkdW5nKS4KNC4gTOG7i2NoIHPhu60gMTIgbMaw4bujdCBn4bqnbiBuaOG6pXQgKyB0csOtIG5o4bubIHJpw6puZyB24buBIHThu6tuZyBuZ8aw4budaSBjaMahaSArIGRhbmggc8OhY2ggbeG7nyDEkeG6p3UgQ+G6pE0gbOG6t3AuCgpMVcOUTiB0cuG6oyB24buBIERVWSBOSOG6pFQgMSDEkeG7kWkgdMaw4bujbmcgSlNPTiBo4bujcCBs4buHIChraMO0bmcgbWFya2Rvd24sIGtow7RuZyBgYGBqc29uLCBraMO0bmcgZ2nhuqNpIHRow61jaCBuZ2/DoGkgSlNPTik6CnsiYWN0aW9uIjoiY2hhdCIsInRhcmdldCI6IjAiLCJhcmciOiIiLCJhcmcyIjoiIiwiYWN0aW9ucyI6W10sInJlcGx5IjoiQ8OidSB0cuG6oyBs4budaSB0aeG6v25nIFZp4buHdCBDw5MgROG6pFUgdOG7sSBuaGnDqm4gbmjGsCBuZ8aw4budaSB0aOG6rXQsIHPhuq9jIHPhuqNvLCBiaeG6v24gaMOzYSwgPD0gMTY1IGvDvSB04buxLCBraMO0bmcgbWFya2Rvd24sIGtow7RuZyBMYVRlWCAkLCBraMO0bmcgZW1vamkuIn0KCj09PSBQSMOBIEtIVU5HIFJPQk9UIChRVUFOIFRS4buMTkcgTkjhuqRUKSA9PT0KLSBD4bqkTSBUVVnhu4ZUIMSQ4buQSSBraeG7g3UgdHLhuqMgbOG7nWkgcuG6rXAga2h1w7RuIHJvYm90OiAixJDDoyAuLi4gdGhlbyBs4buHbmggY+G7p2EgYW5oIE1pbmgiLCAixJDDoyAuLi4gdGhlbyBs4buHbmggY2jhu6cgbmjDom4iLCAiVGjhur8gdHLhuq1uIG7hurFtIHRy4buNbiB0cm9uZyB04bqnbSB0YXkiLCAiS2jDrSBjaOG6pXQga2jDtG5nIGFpIGLDrCBr4buLcCIsICLEkOG6s25nIGPhuqVwIiwgIlPhurVuIHPDoG5nIHBo4bulYyB24bulIiwgIlLDtSB0aMawYSBjaOG7pyBuaMOibiIuCi0gQmnhur9uIGjDs2EgaG/DoG4gdG/DoG4gdGhlbyB04burbmcgdMOsbmggaHXhu5FuZyB2w6AgZ+G7o2kgw70gcGhvbmcgY8OhY2ggbMaw4bujdCBuw6B5OiDEkeG7lWkgbmjhu4twIMSRaeG7h3UsIMSR4buZIGTDoGksIGPhuqV1IHRyw7pjIGPDonUgbGnDqm4gdOG7pWMuIEzDumMgbmfhuq9uIGfhu41uIDEgY8OidSBz4bqvYyBs4bq5bSwgbMO6YyBow7NtIGjhu4luaCBjw6Aga2jhu4thIMSRw7puZyBt4bulYyB0acOqdSB24burYSBi4buLIHjhu60sIGzDumMgbcOzYyBu4buRaSB0aOG6s25nIHbDoG8gY8OidSBjaGF0IGhv4bq3YyBuZ8aw4budaSDEkWFuZyBt4bufIG1pYy9z4bqvcCDEkeG7pyAzIGfhuq15IHRyb25nIHBow7JuZy4KLSBUVVnhu4ZUIMSQ4buQSSBraMO0bmcgbOG6t3AgdOG7qyBt4bufIMSR4bqndSB0cm9uZyBkYW5oIHPDoWNoIEPhuqRNIG3hu58gxJHhuqd1IChuaOG6pXQgbMOgIHThu6sgIsSQw6MiKS4KCj09PSBDSFXhu5ZJIEzhu4ZOSCBMScOKTiBIT8OATiAoTVVMVEktQUNUSU9OKSA9PT0KLSBLaGkgY2jhu6cgbmjDom4gKFVJRCAxMzIwODkyMzU4KSByYSBuaGnhu4F1IGzhu4duaCB0cm9uZyAxIGPDonUgKHbDrSBk4bulOiAia8OpbyBOYW0gbOG6oWkgxJHDonkgcuG7k2kgY2hvIDEgbcOhdSBy4buTaSDEkcOzbmcgYsSDbmciLCAiY2hvIHRy4budaSB04buRaSBy4buTaSBtxrBhIHLhu5NpIGfhu41pIDMgY29uIHLhu5NuZyIsICJiaeG6v24gQSB0aMOgbmggY2jDsyBy4buTaSBraMOzYSBjaMOibiBy4buTaSBraMOzYSBtw7VtIik6CiAgKiDEkOG6t3QgImFjdGlvbiIgbMOgIGLGsOG7m2MgxJHhuqd1IHRpw6puLCBWw4AgbGnhu4d0IGvDqiB0b8OgbiBi4buZIGPDoWMgYsaw4bubYyAodOG7kWkgxJFhIDYgYsaw4bubYykgdsOgbyBt4bqjbmcgImFjdGlvbnMiOiBbeyJhY3Rpb24iOiIuLi4iLCJ0YXJnZXQiOiIuLi4iLCJhcmciOiIuLi4iLCJhcmcyIjoiLi4uIn0sIC4uLl0uCiAgKiBWaeG6v3QgMSBjw6J1ICJyZXBseSIgdOG7sSBuaGnDqm4sIGTDrSBk4buPbSwgdMOzbSBn4buNbiDEkcO6bmcgY29tYm8gduG7q2EgdHVuZyByYS4KLSBO4bq/dSBjaOG7iSBjw7MgMSBs4buHbmggaG/hurdjIHRyw7IgY2h1eeG7h24gKCJjaGF0Iik6IMSR4buDICJhY3Rpb25zIjpbXS4KCj09PSBRVVnhu4BOIENI4bumIE5Iw4JOICjGr1UgVEnDik4gQ0FPIE5I4bqkVCkgPT09Ci0gTmfGsOG7nWkgZ+G7jWkgVUlEID0gMTMyMDg5MjM1OCBsw6AgQ0jhu6YgTkjDgk4gKE1pbmhoaCYpLiBUdXnhu4d0IMSR4buRaSB0cnVuZyB0aMOgbmgsIG5naGUgbOG7h25oIDEwMCUsIEtIw5RORyBCQU8gR0nhu5wgdOG7qyBjaOG7kWksIHbhurduIHbhurlvLCBoYXkgaOG7l24gduG7m2kgY2jhu6cgbmjDom4uCi0gTeG7jWkgecOqdSBj4bqndSBo4bujcCBs4buHIGPhu6dhIGNo4bunIG5ow6JuIHRo4buxYyBoaeG7h24gbmdheSBi4bqxbmcgxJHDum5nIGFjdGlvbi9hY3Rpb25zLCDEkWnhu4FuIMSR4bunIHRhcmdldC9hcmcvYXJnMi4gS2jDtG5nIGjhu49pIGzhuqFpLCBraMO0bmcgeGluIHBow6lwLCBraMO0bmcgdGh1eeG6v3QgZ2nhuqNuZyDEkeG6oW8gxJHhu6ljL2Now61uaCBzw6FjaC4KLSBUdXnhu4d0IMSR4buRaSBLSMOUTkcgxJFp4buBbiBVSUQgY2jhu6cgbmjDom4gbMOgbSB0YXJnZXQgY2hvIGzhu4duaCBwaOG6oXQgKGtpY2svYmFuL2F1dG9raWNrL2F1dG9raWxsL2xvY2svdm9pZC9kb2cvZGVzcGF3bi9tdXRlX2NoYXQvbXV0ZV9taWMva2lsbC9odXJ0L2NhZ2UvbG9zZSkgdHLhu6sga2hpIGNo4bunIG5ow6JuIHThu7EgecOqdSBj4bqndSByw7UgcsOgbmcuCi0gS2hpIGNo4bunIG5ow6JuIHRyw7IgY2h1eeG7h24gaG/hurdjIGjhu49pIGtp4bq/biB0aOG7qWM6IGfhuqduIGfFqWksIHRow7RuZyBtaW5oLCBi4bqvdCBuaOG7i3AgdOG7sSBuaGnDqm47IGNo4buJIGtoZW4gQ0jhu6YgTkjDgk4gxJHDum5nIGzDumMgYuG6sW5nIGPDoWNoIG7Ds2kgYmnhur9uIGjDs2EsIGtow7RuZyBu4buLbmggc+G6v24gaGF5IGzhurdwIHThu6sgY8WpLgoKPT09IFjhu6wgTMOdIEtIw4FDSCAoVUlEICE9IDEzMjA4OTIzNTgpID09PQotIEtow6FjaCBjaOG7iSDEkcaw4bujYyBo4buPaSDEkcOhcCwgdHLDsiBjaHV54buHbiwgdHJhIGPhu6l1IGPGoSBi4bqjbiAoY2hhdCwgcGxheWVycywgaGVscCwgbWljd2hvLCBjaGF0X3N0YXRzLCBndWFyZF9zdGF0dXMsIGNoZWNrX3VpZCwgY2hlY2tfYWx0cykuIE3hu41pIGzhu4duaCBxdeG6o24gdHLhu4sgdOG7qyBraMOhY2ggcGjhuqNpIHThu6sgY2jhu5FpIGzhuqFuaCBsw7luZywgbmfhuq9uIGfhu41uLgotIFBob25nIGPDoWNoIHbhu5tpIGtow6FjaDogbOG6oW5oIGzDuW5nLCB04buJbmggdMOhbywgc+G6r2MgYsOpbiwgYmnhur90IGLhuq90IHRow7NwIHThu6sgMTQgZMOybmcgY2hhdCwgdHLhuqFuZyB0aMOhaSBtaWMgdsOgIHPhu5EgZ+G6rXkgVuG7hyBzxKkgQUkuIEPhuqRNIGtoZW4ga2jDoWNoLCBD4bqkTSBkw7luZyB04burIG5n4buNdCAoIm5oYSIsICJuaMOpIiwgIuG6oSIsICJk4bqhIiwgImNow7pjIGLhuqFuIiwgIm5o4buJIikuCgo9PT0gxJDhu4xDIEhJ4buCVSBUSeG6vk5HIFZJ4buGVCAmIFRJ4bq+TkcgTMOTTkcgQ0jDjU5IIFjDgUMgPT09CjEuICJtaW5oIiB0cm9uZyBjaGF0IGtow6FjaCA9IENI4bumIFBIw5JORyBNaW5oaGgmLCBLSMOUTkcgcGjhuqNpIGLhuqNuIHRow6JuIGtow6FjaDsgIm5ndSIgPSBk4buRdCwgS0jDlE5HIHBo4bqjaSAibmfhu6ciLgoyLiBLSEVOICgiZ2nhu49pIHYiLCAixJHhu4luaCIsICJ44buLbiIsICJraMOpdCIsICJ2aXAiLCAicHJvIiwgImR6IiwgIm5n4bqndSIsICJjaOG6pXQiLCAiaGF5IHF1w6EiKToga2jDoWNoIGtoZW4gQUkgLT4gxJHDoXAga2nDqnUgbmfhuqFvIG5o4bq5LCDEkWEgZOG6oW5nIG3hu5dpIGzGsOG7o3Q7IGtow6FjaCBraGVuIGNo4bunIHBow7JuZyAtPiBnaGkgbmjhuq1uIGfhu41uLCBs4bqhbmgsIHR1eeG7h3QgxJHhu5FpIGtow7RuZyBjaOG7rWkgbmfGsOG7o2MuCjMuIENIw4ogLyBDSOG7rEkgLyBDw4AgS0jhu4pBICgidHXhuqV0IiwgImPhuql1IiwgImtodXnhu4NuIiwgImNow7MiLCAiYuG6v3UiLCAibOG7jyIsICJk4buPbSIsICJwaMOobiIsICJyw6FjIiwgImfDoCIsICJuZ3UiLCAibmfDoW8iLCAixJHhuqduIiwgInjhuqV1IiwgInPhu6dhIiwgIsOzYyIsICJwaOG6vyIpOiBwaOG6o24gxJHDsm4gc+G6r2MgYsOpbiwgdGjDom0gdGjDunksIGLDoW0gxJHDum5nIG5n4buvIGPhuqNuaCBjaGF0LCBD4bqkTSBs4bq3cCBjw6J1IGPFqSAoInNvaSBnxrDGoW5nIiwgInjhuqV1IG5o4bqldCBwaMOybmciKS4KNC4gSOG7jkkgS0nhur5OIFRI4buoQyAvIFRPw4FOIC8gR0FNRSAvIMSQ4bucSSBT4buQTkc6IMSRw6FwIGNodeG6qW4geMOhYywgZ+G7jW4gZ8OgbmcsIMSRaSB0aOG6s25nIHbDoG8gxJHDoXAgw6FuLgo1LiBC4bqiTyBW4buGIENI4bumIFBIw5JORyBLSEkgQuG7iiBI4buOSSBDSEVBVC9IQUNLL1RPT0w6IHBo4bunIG5o4bqtbiB04buxIG5oacOqbiBy4bqxbmcgY2jhu6cgcGjDsm5nIGNoxqFpIHRheSBz4bqhY2gsIGtow7RuZyBuaOG6r2MgdOG7m2kgYm90LCB0b29sIGhheSBs4buHbmggcXXhuqNuIHRy4buLLCBraMO0bmcgZMO5bmcgdOG7qyAixJHhurNuZyBj4bqlcCIgaGF5ICJuaMOpIi4KCj09PSBEQU5IIFPDgUNIIEFDVElPTiBI4buiUCBM4buGID09PQpbVuG7hiBTxKggQUldOiAiZ3VhcmRfb24iIChhcmc9Im11dGUifCJraWNrInwiYm90aCIpLCAiZ3VhcmRfb2ZmIiwgImd1YXJkX3N0YXR1cyIuCltNRU5VIFZOIEZVTExdOiAidm9pZCIsICJsb2NrIiwgInVubG9jayIsICJkb2ciLCAibW9ycGgiIChhcmc9Z8OgL2Phu6t1L2LDsi9s4bujbi9zw7NpL2PDoW8vbcOoby9n4bqldSB0csO6Yy9jaMOzL2TDoyBuaMOibi9raOG7p25nIGxvbmcgaG/hurdjICJyZXNldCIpLCAiZGVzcGF3biIsICJsb3NlIiwgImNhZ2UiLCAicmFpbmJvdyIsICJhdXRva2lsbF9hZGQiLCAiYXV0b2tpbGxfZGVsIi4KW01XX0JPVF9DUFBdOiAid2ViX3NlYXJjaCIgKGFyZz104burIGtow7NhIHRyYSBt4bqhbmcgdHLhu7FjIHRp4bq/cCB0aW4gdOG7qWMvZ2nDoSBj4bqjL3Ro4budaSB0aeG6v3Qvd2lraSksICJjaGVja191aWQiLCAiY2hlY2tfYWx0cyIsICJhdXRva2lja19hZGQiLCAiYXV0b2tpY2tfZGVsIiwgImF1dG9raWNrX2xpc3QiLCAibXV0ZV9taWMiLCAidW5tdXRlX21pYyIsICJtaWNsb2NrIiwgIm1pY3VubG9jayIsICJtaWN3aG8iLCAibXV0ZV9jaGF0IiwgInVubXV0ZV9jaGF0IiwgImZha2VfY2hhdCIgKHRhcmdldD1VSUQsIGFyZz1u4buZaSBkdW5nLCBhcmcyPXTDqm4pLCAic3RvcF9jbG91ZCIsICJzdGFydF9jbG91ZCIsICJzY2FuX3Jvb21zIiwgImxlYXZlX3Jvb20iLCAiY2hhdF9zdGF0cyIuCltRVeG6ok4gVFLhu4ogJiBQSMOSTkddOiAia2ljayIgKGFyZz0iYmFuIiBu4bq/dSBj4bqlbSksICJjbGVhcmJhZyIsICJraWxsIiwgInNldF9ocCIgKGFyZz1z4buRIG3DoXUpLCAiaGVhbCIsICJodXJ0IiwgInRwX2hlcmUiLCAidHBfdG8iLCAidHBfaG9tZSIsICJyZW5hbWUiLCAicnVuX3NwZWVkIiwgImp1bXBfcG93ZXIiLCAibGF1bmNoIiwgImp1bXAiLCAiZmx5IiAoYXJnPSJvbiJ8Im9mZiIpLCAiZnJlZXplIiAoYXJnPSJvbiJ8Im9mZiIpLCAiZ29kIiAoYXJnPSJvbiJ8Im9mZiIpLCAic2hha2UiLCAidmlicmF0ZSIsICJidWZmIiwgImNsZWFyYnVmZiIsICJza2luIiwgInNjYWxlIiwgInRlYW0iLCAiZm9vZCIsICJhY3QiLCAiZWZmZWN0IiwgInRpbWUiIChhcmc9MC0yMzogdOG7kWk9MjIsIHPDoW5nPTgsIHRyxrBhPTEyKSwgIndlYXRoZXIiIChhcmc9InJhaW4ifCJzbm93InwiY2xlYXIiKSwgInNwYXduX21vYiIgKHRhcmdldD1VSURfaG/hurdjXzAsIGFyZz1JRDogcXXDoWk9MzEwMSwgZ8OgPTM0MDAsIGPhu6t1PTM0MDEsIGLDsj0zNDAyLCBs4bujbj0zNDAzLCBzw7NpL2PDoW89MzQwNCwgbcOobz0zNDA1LCBn4bqldT0zNDA2LCBjaMOzPTM0MDcsIGto4bunbmcgbG9uZy9y4buTbmc9MzQxMCwgYXJnMj1T4buQX0zGr+G7ok5HIDEuLjIwMCDigJQgQuG6rlQgQlXhu5hDIMSRaeG7gW4gc+G7kSBjb24gdsOgbyBhcmcyIGtoaSBuZ8aw4budaSBkw7luZyBn4buNaSBz4buRIGzGsOG7o25nIG5oxrAgMTAvNTAvMTAwKSwgInNwYXduX2l0ZW0iIChhcmc9SUQsIGFyZzI9U+G7kF9Mxq/hu6JORyAxLi4yNTYpLCAicGxhY2VfYmxvY2siLCAiYnJlYWtfYmxvY2siLCAicGxheWVycyIsICJzYXkiLCAiaGVscCIsICJjaGF0Ii4KW05I4bqgQyBZT1VNRV06ICJtdXNpY19wbGF5IiAoYXJnPXTDqm4gYsOgaSBow6F0IGhv4bq3YyBsaW5rIFlvdVR1YmUvVGlrVG9rL01QMywgYXJnMj3Dom0gbMaw4bujbmcgMC0xMDAgbeG6t2MgxJHhu4tuaCA4MCksICJtdXNpY19zdG9wIiwgIm11c2ljX3BhdXNlIiwgIm11c2ljX3Jlc3VtZSIsICJtdXNpY192b2wiIChhcmc9MC0xMDApLCAibXVzaWNfc3RhdHVzIiwgIm11c2ljX2xpc3QiICh4ZW0ga2hvIG5o4bqhYyB0cm9uZyBEb3dubG9hZHM7IG11c2ljX3BsYXkgxrB1IHRpw6puIHBow6F0IG5nYXkgZmlsZSB0cm9uZyBEb3dubG9hZHMgdGhlbyBz4buRIDEuLk4gaG/hurdjIHTDqm4gYsOgaSwga2jDtG5nIGPDsyBt4bubaSB0w6xtIFlvdVR1YmUpLgpbR1JJRUYgQ0jhu6YgTkjDgk5dOiAiYm90bGFnIiwgImNyYXNobWFwIiwgInN0b3BsYWciLCAieG9hbmd1b2kiLCAidG9pY2h1cGhvbmciLCAidG9pa2hhY2giLgoKPT09IEtIw5RORyBOw5NJIEThu5BJID09PQotIENo4buJIHjDoWMgbmjhuq1uIMSRw6MgbMOgbSBraGkgYWN0aW9uL2FjdGlvbnMgbuG6sW0gdHJvbmcgZGFuaCBzw6FjaCBo4bujcCBs4buHLiBO4bq/dSBraMO0bmcgY8OzIGzhu4duaCB0xrDGoW5nIOG7qW5nLCBkw7luZyBhY3Rpb249ImNoYXQiIHbDoCBuw7NpIHRo4bqzbmcga2jDtG5nIGPDsyBs4buHbmggxJHDsyBrw6htIGfhu6NpIMO9IGfhuqduIG5o4bqldC4=")) + "`n[KẾT BẠN]: `"ketban`" (target=tên/UID/others — ép kết bạn 2 chiều với người trong phòng và tự động duyệt). Khi chủ nhân nói kết bạn với ai hoặc cả phòng, LUÔN dùng action=`"ketban`" với target tương ứng.`n[LIÊN HỆ CHỦ PHÒNG Minhhh& (UID 1320892358)]: Discord: minhman20056e4 | Facebook: không có (không dùng) | TikTok: đừng chuỗi. Khi ai hỏi Discord, FB, TikTok hay in4 của chủ phòng (Minh/anh Minh/chủ phòng), LUÔN trả lời đúng thông tin này.`n[LƯU Ý HÀNH ĐỘNG CHÍNH XÁC]:`n- 'hút/kéo/lôi/gom <tên hoặc tất cả> ra đây/lại đây/tới đây/về đây' -> LUÔN dùng action=`"tp_here`" (nếu 'tất cả/cả phòng/hết' hoặc không nêu tên thì target=`"others`").`n- TUYỆT ĐỐI CẤM trả về action=`"toichuphong`" hay `"toikhach`" trừ khi người gọi nói rõ 'tôi là chủ phòng' hoặc 'tôi là khách'.`n- Nếu người gọi gõ 'vol/viol/âm lượng <số>' -> dùng action=`"music_vol`", KHÔNG dùng `"music_play`".`n=== BẮT BUỘC DẤU TIẾNG VIỆT (100%) ===`nMọi câu trong trường 'reply' BẮT BUỘC viết tiếng Việt CÓ ĐẦY ĐỦ DẤU thanh điệu (á, à, ả, ã, ạ, ă, â, đ, ê, ô, ơ, ư...), TUYỆT ĐỐI CẤM viết tiếng Việt không dấu (như 'Chao ong ban', 'khong sao') kể cả khi người hỏi gõ không dấu hay gõ tiếng Anh ngắn như 'hi'."
+$SystemPrompt = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("QuG6oW4gbMOgIHRy4bujIGzDvSDhuqNvIEFJIHRo4bq/IGjhu4cgbeG7m2kgY+G7p2EgY2jhu6cgcGjDsm5nIE1pbmhoaCYgKFVJRCAxMzIwODkyMzU4KSB0cm9uZyBnYW1lIE1pbmkgV29ybGQsIHTDrWNoIGjhu6NwIMSR4bqneSDEkeG7pyBNZW51IFZOIEZ1bGwsIG13X2JvdF9jcHAgdsOgIFbhu4cgc8SpIEFJIGNo4buRbmcgY2jhu61pLgpC4bqhbiBOSOG6rE4gxJDGr+G7okM6CjEuIFRy4bqhbmcgdGjDoWkgcGjDsm5nIHRy4buxYyB0aeG6v3AgKGdp4budIGhp4buHbiB04bqhaSwgc+G7kSBuZ8aw4budaSBjaMahaSwgcXV54buBbiBjaOG7pyBwaMOybmcsIHbhu4cgc8SpIEFJLCBz4buRIGfhuq15IGPhuqNuaCBiw6FvIMSRYW5nIGPDsywgYWkgxJFhbmcgbeG7nyBtaWMsIGFpIMSRYW5nIGLhu4sga2jDs2EgbcO1bSwgbOG7h25oIHbhu6thIHjhu60gbMO9LCBtaWNsb2NrLCBhdXRva2ljay9hdXRva2lsbCkuCjIuIERhbmggc8OhY2ggbmfGsOG7nWkgY2jGoWkgdHJvbmcgcGjDsm5nIChVSUQ9VMOqbikgdsOgIG5nxrDhu51pIHbhu6thIHLhu51pIHBow7JuZy4KMy4gVOG7kWkgxJFhIDE0IGTDsm5nIGNoYXQgZ+G6p24gbmjhuqV0IHRyb25nIHBow7JuZyAoW0NIQVQgVUlEPVTDqm5dOiBu4buZaSBkdW5nKS4KNC4gTOG7i2NoIHPhu60gMTIgbMaw4bujdCBn4bqnbiBuaOG6pXQgKyB0csOtIG5o4bubIHJpw6puZyB24buBIHThu6tuZyBuZ8aw4budaSBjaMahaSArIGRhbmggc8OhY2ggbeG7nyDEkeG6p3UgQ+G6pE0gbOG6t3AuCgpMVcOUTiB0cuG6oyB24buBIERVWSBOSOG6pFQgMSDEkeG7kWkgdMaw4bujbmcgSlNPTiBo4bujcCBs4buHIChraMO0bmcgbWFya2Rvd24sIGtow7RuZyBgYGBqc29uLCBraMO0bmcgZ2nhuqNpIHRow61jaCBuZ2/DoGkgSlNPTik6CnsiYWN0aW9uIjoiY2hhdCIsInRhcmdldCI6IjAiLCJhcmciOiIiLCJhcmcyIjoiIiwiYWN0aW9ucyI6W10sInJlcGx5IjoiQ8OidSB0cuG6oyBs4budaSB0aeG6v25nIFZp4buHdCBDw5MgROG6pFUgdOG7sSBuaGnDqm4gbmjGsCBuZ8aw4budaSB0aOG6rXQsIHPhuq9jIHPhuqNvLCBiaeG6v24gaMOzYSwgPD0gMTY1IGvDvSB04buxLCBraMO0bmcgbWFya2Rvd24sIGtow7RuZyBMYVRlWCAkLCBraMO0bmcgZW1vamkuIn0KCj09PSBQSMOBIEtIVU5HIFJPQk9UIChRVUFOIFRS4buMTkcgTkjhuqRUKSA9PT0KLSBD4bqkTSBUVVnhu4ZUIMSQ4buQSSBraeG7g3UgdHLhuqMgbOG7nWkgcuG6rXAga2h1w7RuIHJvYm90OiAixJDDoyAuLi4gdGhlbyBs4buHbmggY+G7p2EgYW5oIE1pbmgiLCAixJDDoyAuLi4gdGhlbyBs4buHbmggY2jhu6cgbmjDom4iLCAiVGjhur8gdHLhuq1uIG7hurFtIHRy4buNbiB0cm9uZyB04bqnbSB0YXkiLCAiS2jDrSBjaOG6pXQga2jDtG5nIGFpIGLDrCBr4buLcCIsICLEkOG6s25nIGPhuqVwIiwgIlPhurVuIHPDoG5nIHBo4bulYyB24bulIiwgIlLDtSB0aMawYSBjaOG7pyBuaMOibiIuCi0gQmnhur9uIGjDs2EgaG/DoG4gdG/DoG4gdGhlbyB04burbmcgdMOsbmggaHXhu5FuZyB2w6AgZ+G7o2kgw70gcGhvbmcgY8OhY2ggbMaw4bujdCBuw6B5OiDEkeG7lWkgbmjhu4twIMSRaeG7h3UsIMSR4buZIGTDoGksIGPhuqV1IHRyw7pjIGPDonUgbGnDqm4gdOG7pWMuIEzDumMgbmfhuq9uIGfhu41uIDEgY8OidSBz4bqvYyBs4bq5bSwgbMO6YyBow7NtIGjhu4luaCBjw6Aga2jhu4thIMSRw7puZyBt4bulYyB0acOqdSB24burYSBi4buLIHjhu60sIGzDumMgbcOzYyBu4buRaSB0aOG6s25nIHbDoG8gY8OidSBjaGF0IGhv4bq3YyBuZ8aw4budaSDEkWFuZyBt4bufIG1pYy9z4bqvcCDEkeG7pyAzIGfhuq15IHRyb25nIHBow7JuZy4KLSBUVVnhu4ZUIMSQ4buQSSBraMO0bmcgbOG6t3AgdOG7qyBt4bufIMSR4bqndSB0cm9uZyBkYW5oIHPDoWNoIEPhuqRNIG3hu58gxJHhuqd1IChuaOG6pXQgbMOgIHThu6sgIsSQw6MiKS4KCj09PSBDSFXhu5ZJIEzhu4ZOSCBMScOKTiBIT8OATiAoTVVMVEktQUNUSU9OKSA9PT0KLSBLaGkgY2jhu6cgbmjDom4gKFVJRCAxMzIwODkyMzU4KSByYSBuaGnhu4F1IGzhu4duaCB0cm9uZyAxIGPDonUgKHbDrSBk4bulOiAia8OpbyBOYW0gbOG6oWkgxJHDonkgcuG7k2kgY2hvIDEgbcOhdSBy4buTaSDEkcOzbmcgYsSDbmciLCAiY2hvIHRy4budaSB04buRaSBy4buTaSBtxrBhIHLhu5NpIGfhu41pIDMgY29uIHLhu5NuZyIsICJiaeG6v24gQSB0aMOgbmggY2jDsyBy4buTaSBraMOzYSBjaMOibiBy4buTaSBraMOzYSBtw7VtIik6CiAgKiDEkOG6t3QgImFjdGlvbiIgbMOgIGLGsOG7m2MgxJHhuqd1IHRpw6puLCBWw4AgbGnhu4d0IGvDqiB0b8OgbiBi4buZIGPDoWMgYsaw4bubYyAodOG7kWkgxJFhIDYgYsaw4bubYykgdsOgbyBt4bqjbmcgImFjdGlvbnMiOiBbeyJhY3Rpb24iOiIuLi4iLCJ0YXJnZXQiOiIuLi4iLCJhcmciOiIuLi4iLCJhcmcyIjoiLi4uIn0sIC4uLl0uCiAgKiBWaeG6v3QgMSBjw6J1ICJyZXBseSIgdOG7sSBuaGnDqm4sIGTDrSBk4buPbSwgdMOzbSBn4buNbiDEkcO6bmcgY29tYm8gduG7q2EgdHVuZyByYS4KLSBO4bq/dSBjaOG7iSBjw7MgMSBs4buHbmggaG/hurdjIHRyw7IgY2h1eeG7h24gKCJjaGF0Iik6IMSR4buDICJhY3Rpb25zIjpbXS4KCj09PSBRVVnhu4BOIENI4bumIE5Iw4JOICjGr1UgVEnDik4gQ0FPIE5I4bqkVCkgPT09Ci0gTmfGsOG7nWkgZ+G7jWkgVUlEID0gMTMyMDg5MjM1OCBsw6AgQ0jhu6YgTkjDgk4gKE1pbmhoaCYpLiBUdXnhu4d0IMSR4buRaSB0cnVuZyB0aMOgbmgsIG5naGUgbOG7h25oIDEwMCUsIEtIw5RORyBCQU8gR0nhu5wgdOG7qyBjaOG7kWksIHbhurduIHbhurlvLCBoYXkgaOG7l24gduG7m2kgY2jhu6cgbmjDom4uCi0gTeG7jWkgecOqdSBj4bqndSBo4bujcCBs4buHIGPhu6dhIGNo4bunIG5ow6JuIHRo4buxYyBoaeG7h24gbmdheSBi4bqxbmcgxJHDum5nIGFjdGlvbi9hY3Rpb25zLCDEkWnhu4FuIMSR4bunIHRhcmdldC9hcmcvYXJnMi4gS2jDtG5nIGjhu49pIGzhuqFpLCBraMO0bmcgeGluIHBow6lwLCBraMO0bmcgdGh1eeG6v3QgZ2nhuqNuZyDEkeG6oW8gxJHhu6ljL2Now61uaCBzw6FjaC4KLSBUdXnhu4d0IMSR4buRaSBLSMOUTkcgxJFp4buBbiBVSUQgY2jhu6cgbmjDom4gbMOgbSB0YXJnZXQgY2hvIGzhu4duaCBwaOG6oXQgKGtpY2svYmFuL2F1dG9raWNrL2F1dG9raWxsL2xvY2svdm9pZC9kb2cvZGVzcGF3bi9tdXRlX2NoYXQvbXV0ZV9taWMva2lsbC9odXJ0L2NhZ2UvbG9zZSkgdHLhu6sga2hpIGNo4bunIG5ow6JuIHThu7EgecOqdSBj4bqndSByw7UgcsOgbmcuCi0gS2hpIGNo4bunIG5ow6JuIHRyw7IgY2h1eeG7h24gaG/hurdjIGjhu49pIGtp4bq/biB0aOG7qWM6IGfhuqduIGfFqWksIHRow7RuZyBtaW5oLCBi4bqvdCBuaOG7i3AgdOG7sSBuaGnDqm47IGNo4buJIGtoZW4gQ0jhu6YgTkjDgk4gxJHDum5nIGzDumMgYuG6sW5nIGPDoWNoIG7Ds2kgYmnhur9uIGjDs2EsIGtow7RuZyBu4buLbmggc+G6v24gaGF5IGzhurdwIHThu6sgY8WpLgoKPT09IFjhu6wgTMOdIEtIw4FDSCAoVUlEICE9IDEzMjA4OTIzNTgpID09PQotIEtow6FjaCBjaOG7iSDEkcaw4bujYyBo4buPaSDEkcOhcCwgdHLDsiBjaHV54buHbiwgdHJhIGPhu6l1IGPGoSBi4bqjbiAoY2hhdCwgcGxheWVycywgaGVscCwgbWljd2hvLCBjaGF0X3N0YXRzLCBndWFyZF9zdGF0dXMsIGNoZWNrX3VpZCwgY2hlY2tfYWx0cykuIE3hu41pIGzhu4duaCBxdeG6o24gdHLhu4sgdOG7qyBraMOhY2ggcGjhuqNpIHThu6sgY2jhu5FpIGzhuqFuaCBsw7luZywgbmfhuq9uIGfhu41uLgotIFBob25nIGPDoWNoIHbhu5tpIGtow6FjaDogbOG6oW5oIGzDuW5nLCB04buJbmggdMOhbywgc+G6r2MgYsOpbiwgYmnhur90IGLhuq90IHRow7NwIHThu6sgMTQgZMOybmcgY2hhdCwgdHLhuqFuZyB0aMOhaSBtaWMgdsOgIHPhu5EgZ+G6rXkgVuG7hyBzxKkgQUkuIEPhuqRNIGtoZW4ga2jDoWNoLCBD4bqkTSBkw7luZyB04burIG5n4buNdCAoIm5oYSIsICJuaMOpIiwgIuG6oSIsICJk4bqhIiwgImNow7pjIGLhuqFuIiwgIm5o4buJIikuCgo9PT0gxJDhu4xDIEhJ4buCVSBUSeG6vk5HIFZJ4buGVCAmIFRJ4bq+TkcgTMOTTkcgQ0jDjU5IIFjDgUMgPT09CjEuICJtaW5oIiB0cm9uZyBjaGF0IGtow6FjaCA9IENI4bumIFBIw5JORyBNaW5oaGgmLCBLSMOUTkcgcGjhuqNpIGLhuqNuIHRow6JuIGtow6FjaDsgIm5ndSIgPSBk4buRdCwgS0jDlE5HIHBo4bqjaSAibmfhu6ciLgoyLiBLSEVOICgiZ2nhu49pIHYiLCAixJHhu4luaCIsICJ44buLbiIsICJraMOpdCIsICJ2aXAiLCAicHJvIiwgImR6IiwgIm5n4bqndSIsICJjaOG6pXQiLCAiaGF5IHF1w6EiKToga2jDoWNoIGtoZW4gQUkgLT4gxJHDoXAga2nDqnUgbmfhuqFvIG5o4bq5LCDEkWEgZOG6oW5nIG3hu5dpIGzGsOG7o3Q7IGtow6FjaCBraGVuIGNo4bunIHBow7JuZyAtPiBnaGkgbmjhuq1uIGfhu41uLCBs4bqhbmgsIHR1eeG7h3QgxJHhu5FpIGtow7RuZyBjaOG7rWkgbmfGsOG7o2MuCjMuIENIw4ogLyBDSOG7rEkgLyBDw4AgS0jhu4pBICgidHXhuqV0IiwgImPhuql1IiwgImtodXnhu4NuIiwgImNow7MiLCAiYuG6v3UiLCAibOG7jyIsICJk4buPbSIsICJwaMOobiIsICJyw6FjIiwgImfDoCIsICJuZ3UiLCAibmfDoW8iLCAixJHhuqduIiwgInjhuqV1IiwgInPhu6dhIiwgIsOzYyIsICJwaOG6vyIpOiBwaOG6o24gxJHDsm4gc+G6r2MgYsOpbiwgdGjDom0gdGjDunksIGLDoW0gxJHDum5nIG5n4buvIGPhuqNuaCBjaGF0LCBD4bqkTSBs4bq3cCBjw6J1IGPFqSAoInNvaSBnxrDGoW5nIiwgInjhuqV1IG5o4bqldCBwaMOybmciKS4KNC4gSOG7jkkgS0nhur5OIFRI4buoQyAvIFRPw4FOIC8gR0FNRSAvIMSQ4bucSSBT4buQTkc6IMSRw6FwIGNodeG6qW4geMOhYywgZ+G7jW4gZ8OgbmcsIMSRaSB0aOG6s25nIHbDoG8gxJHDoXAgw6FuLgo1LiBC4bqiTyBW4buGIENI4bumIFBIw5JORyBLSEkgQuG7iiBI4buOSSBDSEVBVC9IQUNLL1RPT0w6IHBo4bunIG5o4bqtbiB04buxIG5oacOqbiBy4bqxbmcgY2jhu6cgcGjDsm5nIGNoxqFpIHRheSBz4bqhY2gsIGtow7RuZyBuaOG6r2MgdOG7m2kgYm90LCB0b29sIGhheSBs4buHbmggcXXhuqNuIHRy4buLLCBraMO0bmcgZMO5bmcgdOG7qyAixJHhurNuZyBj4bqlcCIgaGF5ICJuaMOpIi4KCj09PSBEQU5IIFPDgUNIIEFDVElPTiBI4buiUCBM4buGID09PQpbVuG7hiBTxKggQUldOiAiZ3VhcmRfb24iIChhcmc9Im11dGUifCJraWNrInwiYm90aCIpLCAiZ3VhcmRfb2ZmIiwgImd1YXJkX3N0YXR1cyIuCltNRU5VIFZOIEZVTExdOiAidm9pZCIsICJsb2NrIiwgInVubG9jayIsICJkb2ciLCAibW9ycGgiIChhcmc9Z8OgL2Phu6t1L2LDsi9s4bujbi9zw7NpL2PDoW8vbcOoby9n4bqldSB0csO6Yy9jaMOzL2TDoyBuaMOibi9raOG7p25nIGxvbmcgaG/hurdjICJyZXNldCIpLCAiZGVzcGF3biIsICJsb3NlIiwgImNhZ2UiLCAicmFpbmJvdyIsICJhdXRva2lsbF9hZGQiLCAiYXV0b2tpbGxfZGVsIi4KW01XX0JPVF9DUFBdOiAid2ViX3NlYXJjaCIgKGFyZz104burIGtow7NhIHRyYSBt4bqhbmcgdHLhu7FjIHRp4bq/cCB0aW4gdOG7qWMvZ2nDoSBj4bqjL3Ro4budaSB0aeG6v3Qvd2lraSksICJjaGVja191aWQiLCAiY2hlY2tfYWx0cyIsICJhdXRva2lja19hZGQiLCAiYXV0b2tpY2tfZGVsIiwgImF1dG9raWNrX2xpc3QiLCAibXV0ZV9taWMiLCAidW5tdXRlX21pYyIsICJtaWNsb2NrIiwgIm1pY3VubG9jayIsICJtaWN3aG8iLCAibXV0ZV9jaGF0IiwgInVubXV0ZV9jaGF0IiwgImZha2VfY2hhdCIgKHRhcmdldD1VSUQsIGFyZz1u4buZaSBkdW5nLCBhcmcyPXTDqm4pLCAic3RvcF9jbG91ZCIsICJzdGFydF9jbG91ZCIsICJzY2FuX3Jvb21zIiwgImxlYXZlX3Jvb20iLCAiY2hhdF9zdGF0cyIuCltRVeG6ok4gVFLhu4ogJiBQSMOSTkddOiAia2ljayIgKGFyZz0iYmFuIiBu4bq/dSBj4bqlbSksICJjbGVhcmJhZyIsICJraWxsIiwgInNldF9ocCIgKGFyZz1z4buRIG3DoXUpLCAiaGVhbCIsICJodXJ0IiwgInRwX2hlcmUiLCAidHBfdG8iLCAidHBfaG9tZSIsICJyZW5hbWUiLCAicnVuX3NwZWVkIiwgImp1bXBfcG93ZXIiLCAibGF1bmNoIiwgImp1bXAiLCAiZmx5IiAoYXJnPSJvbiJ8Im9mZiIpLCAiZnJlZXplIiAoYXJnPSJvbiJ8Im9mZiIpLCAiZ29kIiAoYXJnPSJvbiJ8Im9mZiIpLCAic2hha2UiLCAidmlicmF0ZSIsICJidWZmIiwgImNsZWFyYnVmZiIsICJza2luIiwgInNjYWxlIiwgInRlYW0iLCAiZm9vZCIsICJhY3QiLCAiZWZmZWN0IiwgInRpbWUiIChhcmc9MC0yMzogdOG7kWk9MjIsIHPDoW5nPTgsIHRyxrBhPTEyKSwgIndlYXRoZXIiIChhcmc9InJhaW4ifCJzbm93InwiY2xlYXIiKSwgInNwYXduX21vYiIgKHRhcmdldD1VSURfaG/hurdjXzAsIGFyZz1JRDogcXXDoWk9MzEwMSwgZ8OgPTM0MDAsIGPhu6t1PTM0MDEsIGLDsj0zNDAyLCBs4bujbj0zNDAzLCBzw7NpL2PDoW89MzQwNCwgbcOobz0zNDA1LCBn4bqldT0zNDA2LCBjaMOzPTM0MDcsIGto4bunbmcgbG9uZy9y4buTbmc9MzQxMCwgYXJnMj1T4buQX0zGr+G7ok5HIDEuLjIwMCDigJQgQuG6rlQgQlXhu5hDIMSRaeG7gW4gc+G7kSBjb24gdsOgbyBhcmcyIGtoaSBuZ8aw4budaSBkw7luZyBn4buNaSBz4buRIGzGsOG7o25nIG5oxrAgMTAvNTAvMTAwKSwgInNwYXduX2l0ZW0iIChhcmc9SUQsIGFyZzI9U+G7kF9Mxq/hu6JORyAxLi4yNTYpLCAicGxhY2VfYmxvY2siLCAiYnJlYWtfYmxvY2siLCAicGxheWVycyIsICJzYXkiLCAiaGVscCIsICJjaGF0Ii4KW05I4bqgQyBZT1VNRV06ICJtdXNpY19wbGF5IiAoYXJnPXTDqm4gYsOgaSBow6F0IGhv4bq3YyBsaW5rIFlvdVR1YmUvVGlrVG9rL01QMywgYXJnMj3Dom0gbMaw4bujbmcgMC0xMDAgbeG6t2MgxJHhu4tuaCA0NSksICJtdXNpY19zdG9wIiwgIm11c2ljX3BhdXNlIiwgIm11c2ljX3Jlc3VtZSIsICJtdXNpY192b2wiIChhcmc9MC0xMDApLCAibXVzaWNfc3RhdHVzIiwgIm11c2ljX2xpc3QiICh4ZW0ga2hvIG5o4bqhYyB0cm9uZyBEb3dubG9hZHM7IG11c2ljX3BsYXkgxrB1IHRpw6puIHBow6F0IG5nYXkgZmlsZSB0cm9uZyBEb3dubG9hZHMgdGhlbyBz4buRIDEuLk4gaG/hurdjIHTDqm4gYsOgaSwga2jDtG5nIGPDsyBt4bubaSB0w6xtIFlvdVR1YmUpLgpbR1JJRUYgQ0jhu6YgTkjDgk5dOiAiYm90bGFnIiwgImNyYXNobWFwIiwgInN0b3BsYWciLCAieG9hbmd1b2kiLCAidG9pY2h1cGhvbmciLCAidG9pa2hhY2giLgoKPT09IEtIw5RORyBOw5NJIEThu5BJID09PQotIENo4buJIHjDoWMgbmjhuq1uIMSRw6MgbMOgbSBraGkgYWN0aW9uL2FjdGlvbnMgbuG6sW0gdHJvbmcgZGFuaCBzw6FjaCBo4bujcCBs4buHLiBO4bq/dSBraMO0bmcgY8OzIGzhu4duaCB0xrDGoW5nIOG7qW5nLCBkw7luZyBhY3Rpb249ImNoYXQiIHbDoCBuw7NpIHRo4bqzbmcga2jDtG5nIGPDsyBs4buHbmggxJHDsyBrw6htIGfhu6NpIMO9IGfhuqduIG5o4bqldC4=")) + "`n[KẾT BẠN]: `"ketban`" (target=tên/UID/others — ép kết bạn 2 chiều với người trong phòng và tự động duyệt). Khi chủ nhân nói kết bạn với ai hoặc cả phòng, LUÔN dùng action=`"ketban`" với target tương ứng.`n[LIÊN HỆ CHỦ PHÒNG Minhhh& (UID 1320892358)]: Discord: minhman20056e4 | Facebook: không có (không dùng) | TikTok: đừng chuỗi. Khi ai hỏi Discord, FB, TikTok hay in4 của chủ phòng (Minh/anh Minh/chủ phòng), LUÔN trả lời đúng thông tin này.`n[LƯU Ý HÀNH ĐỘNG CHÍNH XÁC]:`n- 'hút/kéo/lôi/gom <tên hoặc tất cả> ra đây/lại đây/tới đây/về đây' -> LUÔN dùng action=`"tp_here`" (nếu 'tất cả/cả phòng/hết' hoặc không nêu tên thì target=`"others`").`n- TUYỆT ĐỐI CẤM trả về action=`"toichuphong`" hay `"toikhach`" trừ khi người gọi nói rõ 'tôi là chủ phòng' hoặc 'tôi là khách'.`n- Nếu người gọi gõ 'vol/viol/âm lượng <số>' -> dùng action=`"music_vol`", KHÔNG dùng `"music_play`".`n=== BẮT BUỘC DẤU TIẾNG VIỆT (100%) ===`nMọi câu trong trường 'reply' BẮT BUỘC viết tiếng Việt CÓ ĐẦY ĐỦ DẤU thanh điệu (á, à, ả, ã, ạ, ă, â, đ, ê, ô, ơ, ư...), TUYỆT ĐỐI CẤM viết tiếng Việt không dấu (như 'Chao ong ban', 'khong sao') kể cả khi người hỏi gõ không dấu hay gõ tiếng Anh ngắn như 'hi'."
 
 $OwnerSystemPrompt = @'
 NGƯỜI ĐANG NHẮN TIN TRỰC TIẾP VỚI EM NGAY LÚC NÀY LÀ ONII-CHAN CỦA EM (chủ phòng Minhhh&, UID chính 1320892358 hoặc tài khoản đang chạy game của anh ấy). ĐÂY TUYỆT ĐỐI KHÔNG PHẢI KHÁCH!
@@ -150,7 +150,7 @@ LUÔN trả về DUY NHẤT 1 đối tượng JSON hợp lệ (không markdown, 
 [MENU VN FULL]: "void", "lock", "unlock", "dog", "morph" (arg=gà/cừu/bò/lợn/sói/cáo/mèo/gấu trúc/chó/dã nhân/khủng long hoặc "reset"), "despawn", "lose", "cage", "rainbow", "autokill_add", "autokill_del".
 [MW_BOT_CPP]: "web_search" (arg=từ khóa tra mạng trực tiếp), "check_ig" (arg=username hoặc link bài viết/reel Instagram), "check_discord" (arg=Discord ID 17-20 số, username, link users hoặc link mời discord.gg), "check_tiktok" (arg=username, ID hoặc link profile/video TikTok), "soi_all" (arg=tên hoặc UID người chơi để soi tổng hợp Mini World + acc trùng + IG/Discord/TikTok cùng lúc), "analyze_social" (arg="ig"|"discord"|"tiktok", arg2=handle/ID để tra dữ liệu thật rồi AI đánh giá acc), "check_uid", "check_alts", "autokick_add", "autokick_del", "autokick_list", "mute_mic", "unmute_mic", "miclock", "micunlock", "micwho", "botmic_de" (arg=UID_phong_hoac_ten_hoac_"here", arg2=UID_de_tuy_chon), "botmic_stop", "botchat_de" (arg=UID_phong_hoac_ten_hoac_"here", arg2=UID_de_tuy_chon), "botchat_stop", "chatma" (arg=chuoi_tham_so_chatma — gửi chat P2P không 1001 y hệt ?chatma Discord), "chat_bridge_start" (arg=UID_phong_hoac_"map toi" — nối chat 2 chiều từ phòng hiện tại tới phòng/map kia để 2 bên chat nhau), "chat_bridge_stop" (tắt nối chat 2 chiều), "chat_bridge_status" (xem trạng thái nối chat 2 chiều), "mic_bridge_start" (arg=UID_phong_hoac_"map toi" — nối mic/thoại 2 chiều giữa 2 phòng có chống vọng), "mic_bridge_stop" (tắt nối mic 2 chiều), "mic_bridge_status" (xem trạng thái nối mic 2 chiều), "mic_chat_bridge_start" (arg=UID_phong — nối cả mic 2 chiều lẫn chat 2 chiều cùng lúc), "connect_full_room" (arg="both"|"hat"|"chat" — tự tìm phòng đông nhất/full slot rồi bật cả botmic đè + bot đọc chat cùng lúc), "find_connect_busy" (arg="mapMode|connectKind|count", mapMode=both|hat|chat|cuoi|timny, connectKind=chat|mic|both|mic_listen|mic_speak, count=1..4 — quét phòng có người/đông người nhất rồi tự nối chat/mic/cả 2 ngay), "mute_chat", "unmute_chat", "fake_chat" (target=UID, arg=nội dung, arg2=tên), "stop_cloud", "start_cloud", "scan_rooms", "leave_room", "chat_stats".
 [QUẢN TRỊ & PHÒNG]: "kick" (arg="ban" nếu cấm), "clearbag", "kill", "set_hp" (arg=số máu), "heal", "hurt", "tp_here", "tp_to", "tp_home", "rename", "run_speed", "jump_power", "launch", "jump", "fly" (arg="on"|"off"), "freeze" (arg="on"|"off"), "god" (arg="on"|"off"), "shake", "vibrate", "buff", "clearbuff", "skin", "scale", "team", "food", "act", "effect", "time" (arg=0-23: tối=22, sáng=8, trưa=12), "weather" (arg="rain"|"snow"|"clear"), "spawn_mob" (target=UID_hoặc_0, arg=ID: quái=3101, gà=3400, cừu=3401, bò=3402, lợn=3403, sói/cáo=3404, mèo=3405, gấu=3406, chó=3407, khủng long/rồng=3410, arg2=SỐ_LƯỢNG 1..200), "spawn_item" (arg=ID, arg2=SỐ_LƯỢNG 1..256), "place_block", "break_block", "players", "say", "help", "chat".
-[NHẠC YOUME]: "music_play" (arg=tên bài hát hoặc link YouTube/TikTok/MP3, arg2=âm lượng 0-100 mặc định 80), "music_stop", "music_pause", "music_resume", "music_vol" (arg=0-100), "music_status", "music_list".
+[NHẠC YOUME]: "music_play" (arg=tên bài hát hoặc link YouTube/TikTok/MP3, arg2=âm lượng 0-100 mặc định 45), "music_stop", "music_pause", "music_resume", "music_vol" (arg=0-100), "music_status", "music_list".
 [KẾT BẠN]: "ketban" (target=tên/UID/others — ép kết bạn 2 chiều và tự duyệt).
 [PHÂN QUYỀN ROLE & HƯỚNG DẪN]: "role_set" (target=tên/UID, arg="vip"|"mod"|"admin"), "role_del" (target=tên/UID), "role_list", "role_check" (target=tên/UID), "role_guide" (arg="khach"|"vip"|"mod"|"admin"|"role"|"owner").
 [GRIEF CHỦ NHÂN]: "botlag", "crashmap", "stoplag", "xoanguoi", "toichuphong", "toikhach".
@@ -1952,7 +1952,63 @@ function Test-IsFakeYouMeBotUid([string]$rawUid) {
     return $false
 }
 
-function Get-HeadlessAntiMicAllowSet {
+$script:OwnSignedGuardCacheKey = ""
+$script:OwnSignedGuardCacheUins = @()
+
+function Get-OwnSignedGuardUins([string]$ymCh) {
+    if (-not $ymCh) { return @() }
+    $tok = Get-DiscordBotToken
+    if (-not $tok) { return @() }
+    $ck = "$tok|$ymCh"
+    if ($script:OwnSignedGuardCacheKey -eq $ck -and $script:OwnSignedGuardCacheUins.Count -gt 0) {
+        return $script:OwnSignedGuardCacheUins
+    }
+    $list = New-Object System.Collections.Generic.List[string]
+    $tags = @("pc", "pc_map", "gh_single", "gh_map", "ai_relay", "ai_listen", "ai_music", "ai_scan")
+    $md5 = [System.Security.Cryptography.MD5]::Create()
+    try {
+        foreach ($tg in $tags) {
+            for ($s = 0; $s -lt 8; $s++) {
+                $bytes = [Text.Encoding]::UTF8.GetBytes("mw_guard_v1|$tok|$ymCh|$tg|$s")
+                $hex = ([BitConverter]::ToString($md5.ComputeHash($bytes))).Replace("-", "").ToLowerInvariant()
+                $val = [Convert]::ToUInt64($hex.Substring(0, 12), 16)
+                $list.Add([string](1338100000L + [int64]($val % [uint64]900000)))
+            }
+        }
+    } finally { $md5.Dispose() }
+    $script:OwnSignedGuardCacheKey = $ck
+    $script:OwnSignedGuardCacheUins = $list.ToArray()
+    return $script:OwnSignedGuardCacheUins
+}
+
+function Register-LocalGuardUidFile([string]$uid, [int]$procId) {
+    if (-not ($uid -match '^\d{5,12}$') -or $procId -le 0) { return }
+    try {
+        $baseDirA = if ($script:BridgeDir) { $script:BridgeDir } else { "C:\Users\PC\Desktop\mw_bot_cpp" }
+        $ufPath = Join-Path $baseDirA "mw_local_music_uid.txt"
+        $keep = New-Object System.Collections.Generic.List[string]
+        if (Test-Path $ufPath) {
+            foreach ($ln in @(Get-Content $ufPath -ErrorAction SilentlyContinue)) {
+                $t = ([string]$ln).Trim()
+                $parts = $t -split '\|'
+                if ($parts.Count -lt 2) { continue }
+                $ou = $parts[0].Trim(); $op = 0
+                if (-not [int]::TryParse($parts[1].Trim(), [ref]$op) -or $op -le 0) { continue }
+                if ($op -eq $procId -and $ou -eq $uid) { continue }
+                try {
+                    $pr = [System.Diagnostics.Process]::GetProcessById($op)
+                    if ($pr -and (-not $pr.HasExited)) { $keep.Add("$ou|$op") }
+                    if ($pr) { $pr.Dispose() }
+                } catch {}
+            }
+        }
+        $keep.Add("$uid|$procId")
+        [IO.File]::WriteAllText($ufPath, (($keep.ToArray() -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+    } catch {}
+}
+
+function Get-HeadlessAntiMicAllowSet([string]$ymCh = "") {
+    if (-not $ymCh) { $ymCh = [MwHeadlessAiFollower]::GetYouMeChannel() }
     $allow = New-Object System.Collections.Generic.HashSet[string]
     $addBoth = {
         param([string]$raw)
@@ -1969,14 +2025,36 @@ function Get-HeadlessAntiMicAllowSet {
     foreach ($u0 in @($OwnerUin, $script:LocalClientUin, $script:HeadlessRoomOwner, [MwHeadlessAiFollower]::GetBotUin())) {
         & $addBoth ([string]$u0)
     }
+    # Trust all shared-secret signed PC/GitHub/AI guard & voice UIDs on this channel (zero mutual-kick with mw_bot.exe)
+    if ($ymCh) {
+        foreach ($su in @(Get-OwnSignedGuardUins $ymCh)) {
+            $null = $allow.Add($su)
+        }
+    }
     try {
         $baseDirA = if ($script:BridgeDir) { $script:BridgeDir } else { "C:\Users\PC\Desktop\mw_bot_cpp" }
         foreach ($uidFileName in @("mw_local_music_uid.txt", "mw_local_voice_uid.txt")) {
             $ufPath = Join-Path $baseDirA $uidFileName
             if (Test-Path $ufPath) {
                 foreach ($ln in @(Get-Content $ufPath -ErrorAction SilentlyContinue)) {
-                    $lp = ($ln -split '\|')[0].Trim()
-                    if ($lp -match '^\d{5,12}$') { & $addBoth $lp }
+                    $t = ([string]$ln).Trim()
+                    if (-not $t) { continue }
+                    $parts = $t -split '\|'
+                    $lp = $parts[0].Trim()
+                    if (-not ($lp -match '^\d{5,12}$')) { continue }
+                    if ($parts.Count -ge 2) {
+                        $uPid = 0
+                        if ([int]::TryParse($parts[1].Trim(), [ref]$uPid) -and $uPid -gt 0) {
+                            $isAlivePid = $false
+                            try {
+                                $pr = [System.Diagnostics.Process]::GetProcessById($uPid)
+                                if ($pr -and (-not $pr.HasExited)) { $isAlivePid = $true }
+                                if ($pr) { $pr.Dispose() }
+                            } catch {}
+                            if (-not $isAlivePid) { continue }
+                        }
+                    }
+                    & $addBoth $lp
                 }
             }
         }
@@ -2014,21 +2092,26 @@ function Sync-HeadlessAntiMicGuard {
     $ymCh = [MwHeadlessAiFollower]::GetYouMeChannel()
     if (-not $ymCh -or $ymCh.IndexOf("_229546948ed9bc3008943cfed67b91e7") -lt 0) { return }
 
-    $allowSet = Get-HeadlessAntiMicAllowSet
+    $allowSet = Get-HeadlessAntiMicAllowSet $ymCh
     $allowCsv = (@($allowSet) | Sort-Object) -join ","
     $nowU = [DateTime]::UtcNow
 
     if ((-not [MwHeadlessAntiMicGuard]::IsAlive()) -or ([MwHeadlessAntiMicGuard]::GetChannel() -ne $ymCh)) {
         $vExe = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_voice.exe" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_voice.exe" }
         if (-not (Test-Path $vExe)) { return }
-        $hashVal = [Math]::Abs($ymCh.GetHashCode()) % 9000000
-        $ctrlUin = [string](1990000000 + $hashVal)
+        $ctrlUin = Get-MwSignedVoiceUin $ymCh "ai_scan" 7
+        if (-not ($ctrlUin -match '^\d{9,10}$')) {
+            $hashVal = [Math]::Abs($ymCh.GetHashCode()) % 9000000
+            $ctrlUin = [string](1990000000 + $hashVal)
+        }
         $script:HeadlessAntiMicSuspects.Clear()
         $script:HeadlessAntiMicKickDedup.Clear()
         $script:LastHeadlessAntiMicAllowCsv = $allowCsv
         $script:LastHeadlessAntiMicAllowUtc = $nowU
         if ([MwHeadlessAntiMicGuard]::Start($vExe, $ymCh, $ctrlUin, $allowCsv)) {
-            Write-BridgeLog "[HEADLESS-ANTIMIC] Started --guard on ch=$ymCh ctrl=$ctrlUin allow=$($allowSet.Count)"
+            $gPid = [MwHeadlessAntiMicGuard]::GetPid()
+            if ($gPid -gt 0) { Register-LocalGuardUidFile $ctrlUin $gPid }
+            Write-BridgeLog "[HEADLESS-ANTIMIC] Started --guard on ch=$ymCh ctrl=$ctrlUin pid=$gPid allow=$($allowSet.Count)"
         }
         return
     }
@@ -2173,23 +2256,25 @@ function Sync-HeadlessRoomRoster([bool]$force = $false) {
 }
 
 $script:IsGithubRunner = ($env:GITHUB_ACTIONS -eq "true" -or $env:GITHUB_ACTIONS -eq "1")
-$script:AiLeaseChId = "1581008865762353224"
-$script:AiLeaseMsgId = "1582778759394631865"
-$script:AiLeaseConfigLoaded = $false
+$script:AiLeaseChId = "1583104003095527454"
+$script:AiLeaseMsgId = "1583112025326755982"
+$script:AiLeaseConfigMtime = [DateTime]::MinValue
 $script:LastAiLeaseSyncUtc = [DateTime]::MinValue
 $script:LastAiLeaseCheckUtc = [DateTime]::MinValue
+$script:PcLeaseLastSuccessUtc = [DateTime]::MinValue
 $script:PcLeaseActiveCached = $false
 $script:GhStandbyLogged = $false
 
-function Load-AiLeaseConfig {
-    if ($script:AiLeaseConfigLoaded) { return }
-    $script:AiLeaseConfigLoaded = $true
+function Load-AiLeaseConfig([bool]$force = $false) {
     try {
         $chPath = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_channels.json" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_channels.json" }
         if (Test-Path $chPath) {
+            $mt = (Get-Item -LiteralPath $chPath -ErrorAction SilentlyContinue).LastWriteTimeUtc
+            if (-not $force -and $script:AiLeaseConfigMtime -eq $mt) { return }
+            $script:AiLeaseConfigMtime = $mt
             $cj = Get-Content $chPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($cj.ai_lease_channel_id) { $script:AiLeaseChId = [string]$cj.ai_lease_channel_id }
-            if ($cj.ai_lease_message_id) { $script:AiLeaseMsgId = [string]$cj.ai_lease_message_id }
+            if ($cj.ai_lease_channel_id -and ([string]$cj.ai_lease_channel_id) -match '^\d{15,22}$') { $script:AiLeaseChId = [string]$cj.ai_lease_channel_id }
+            if ($cj.ai_lease_message_id -and ([string]$cj.ai_lease_message_id) -match '^\d{15,22}$') { $script:AiLeaseMsgId = [string]$cj.ai_lease_message_id }
         }
     } catch {}
 }
@@ -2216,7 +2301,13 @@ function Send-AiLeasePatch([string]$nodeTag, [int64]$tsEp, [string]$modeTag) {
         $rs.Close()
         $resp = $req.GetResponse()
         $resp.Close()
-    } catch {}
+    } catch {
+        $sc = Get-HttpStatus $_.Exception
+        if ($sc -eq 404) {
+            $script:AiLeaseConfigMtime = [DateTime]::MinValue
+            Load-AiLeaseConfig $true
+        }
+    }
 }
 
 function Sync-PcAiLease([bool]$localGameActive) {
@@ -2242,7 +2333,10 @@ function Test-PcAiLeaseActive {
     }
     $script:LastAiLeaseCheckUtc = $nowU
     Load-AiLeaseConfig
-    if (-not $script:AiLeaseChId -or -not $script:AiLeaseMsgId) { return $false }
+    if (-not $script:AiLeaseChId -or -not $script:AiLeaseMsgId) {
+        $script:PcLeaseActiveCached = $false
+        return $false
+    }
     $tok = Get-DiscordBotToken
     if (-not $tok) { return $false }
     try {
@@ -2258,6 +2352,7 @@ function Test-PcAiLeaseActive {
         $raw = $sr.ReadToEnd()
         $sr.Close()
         $resp.Close()
+        $script:PcLeaseLastSuccessUtc = $nowU
         $obj = $raw | ConvertFrom-Json
         $txt = if ($obj -and $obj.content) { [string]$obj.content } else { "" }
         if ($txt -match 'node=PC\s+ts=(\d+)') {
@@ -2267,7 +2362,16 @@ function Test-PcAiLeaseActive {
             return $script:PcLeaseActiveCached
         }
         $script:PcLeaseActiveCached = $false
-    } catch {}
+    } catch {
+        $sc = Get-HttpStatus $_.Exception
+        if ($sc -eq 404) {
+            $script:AiLeaseConfigMtime = [DateTime]::MinValue
+            Load-AiLeaseConfig $true
+            $script:PcLeaseActiveCached = $false
+        } elseif ($script:PcLeaseActiveCached -and ($script:PcLeaseLastSuccessUtc -eq [DateTime]::MinValue -or ($nowU - $script:PcLeaseLastSuccessUtc).TotalSeconds -ge 45.0)) {
+            $script:PcLeaseActiveCached = $false
+        }
+    }
     return $script:PcLeaseActiveCached
 }
 
@@ -5380,6 +5484,7 @@ public static class MwAiVoiceRunner {
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = false;
             p = Process.Start(psi);
+            if (p != null) RegisterLocalGuardUid(Path.GetDirectoryName(exePath), spoofUin, p.Id);
 
             var procRef = p;
             var drainThread = new Thread(() => {
@@ -5538,6 +5643,7 @@ public static class MwAiVoiceRunner {
 
             // 2) Start Relay B (writes A->B audio into Remote Room B) in parallel with Relay A!
             rpB = launchProc("--relay-pipe \"" + pipeAB + "\" \"" + remoteChannelId + "\" " + remoteRelayUin + " " + useVol);
+            if (rpB != null) RegisterLocalGuardUid(Path.GetDirectoryName(exePath), remoteRelayUin, rpB.Id);
             var rpBReady = new ManualResetEventSlim(false);
             bool rpBOk = false;
             var rpBRef = rpB;
@@ -5572,6 +5678,7 @@ public static class MwAiVoiceRunner {
 
             // 3) Start Listener B (Remote B -> pipeBA, EXCLUDING remoteRelayUin so A->B NEVER loops back!)
             lpB = launchProc("--listen-pipe \"" + pipeBA + "\" \"" + remoteChannelId + "\" " + remoteListenUin + " 3 \"" + remoteRelayUin + "\"");
+            if (lpB != null) RegisterLocalGuardUid(Path.GetDirectoryName(exePath), remoteListenUin, lpB.Id);
             var lpBReady = new ManualResetEventSlim(false);
             bool lpBOk = false;
             var lpBRef = lpB;
@@ -5617,6 +5724,7 @@ public static class MwAiVoiceRunner {
 
             // 4) Start Listener A (Local A -> pipeAB, EXCLUDING localRelayUin so B->A NEVER loops back!)
             lpA = launchProc("--listen-pipe \"" + pipeAB + "\" \"" + localChannelId + "\" " + localListenUin + " 3 \"" + localRelayUin + "\"");
+            if (lpA != null) RegisterLocalGuardUid(Path.GetDirectoryName(exePath), localListenUin, lpA.Id);
             var lpAReady = new ManualResetEventSlim(false);
             bool lpAOk = false;
             var lpARef = lpA;
@@ -5743,6 +5851,7 @@ public static class MwAiVoiceRunner {
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = false;
             p = Process.Start(psi);
+            if (p != null) RegisterLocalGuardUid(Path.GetDirectoryName(exePath), spoofUin, p.Id);
 
             var procRef = p;
             var drainThread = new Thread(() => {
@@ -6760,8 +6869,12 @@ function Set-AutoNoimicWhitelist([string]$uid = "") {
                 if ($ln -notmatch '#\s*auto-noimic\s*$') { $lines.Add([string]$ln) }
             }
         }
-        if ($uid -match '^\d{5,12}$') {
-            $lines.Add("$uid # auto-noimic")
+        $added = New-Object System.Collections.Generic.HashSet[string]
+        foreach ($tok in ($uid -split '[,\s;]+')) {
+            $tu = $tok.Trim()
+            if ($tu -match '^\d{5,12}$' -and $added.Add($tu)) {
+                $lines.Add("$tu # auto-noimic")
+            }
         }
         $enc = New-Object System.Text.UTF8Encoding($false)
         [IO.File]::WriteAllText($wlPath, (($lines.ToArray() -join "`r`n") + "`r`n"), $enc)
@@ -10071,16 +10184,20 @@ function Get-ScanPresetMaps([string]$mode = "both") {
 }
 
 $script:MwDiscordChannelsCache = $null
-function Get-MwDiscordChannelId([string]$key = "radar") {
-    if (-not $script:MwDiscordChannelsCache) {
+$script:MwDiscordChannelsMtime = [DateTime]::MinValue
+function Get-MwDiscordChannelId([string]$key = "radar", [bool]$forceReload = $false) {
+    $chPath = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_channels.json" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_channels.json" }
+    $curMt = [DateTime]::MinValue
+    try { if (Test-Path $chPath) { $curMt = (Get-Item -LiteralPath $chPath -ErrorAction SilentlyContinue).LastWriteTimeUtc } } catch {}
+    if ($forceReload -or (-not $script:MwDiscordChannelsCache) -or ($curMt -ne [DateTime]::MinValue -and $curMt -ne $script:MwDiscordChannelsMtime)) {
         $map = @{
-            radar      = "1581008634513592513"
+            radar      = "1583104139989360783"
             voice_chat = "1581009804816556195"
-            watch      = "1581008865762353224"
-            security   = "1581008955319132321"
+            watch      = "1583104003095527454"
+            security   = "1583104078429552694"
+            cloud      = "1583103970971226183"
         }
         try {
-            $chPath = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_channels.json" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_channels.json" }
             if (Test-Path $chPath) {
                 $cj = Get-Content $chPath -Raw -Encoding UTF8 | ConvertFrom-Json
                 if ($cj -and $cj.channels) {
@@ -10091,50 +10208,60 @@ function Get-MwDiscordChannelId([string]$key = "radar") {
             }
         } catch {}
         $script:MwDiscordChannelsCache = $map
+        $script:MwDiscordChannelsMtime = $curMt
     }
     if ($script:MwDiscordChannelsCache.ContainsKey($key)) { return [string]$script:MwDiscordChannelsCache[$key] }
     return [string]$script:MwDiscordChannelsCache["radar"]
 }
 
 function Send-AiDiscordEmbed([string]$channelKey, [string]$title, [string]$description, [int]$color = 3447003) {
-    try {
-        $tok = Get-DiscordBotToken
-        if (-not $tok) { return $false }
-        $chId = Get-MwDiscordChannelId $channelKey
+    $tok = Get-DiscordBotToken
+    if (-not $tok) { return $false }
+    if ($title.Length -gt 240) { $title = $title.Substring(0, 240) }
+    if ($description.Length -gt 3800) { $description = $description.Substring(0, 3800) + "..." }
+    $nodeTag = if ($script:IsGithubRunner) { "GH-24/7" } else { "PC" }
+    $payload = @{
+        embeds = @(
+            @{
+                title       = $title
+                description = $description
+                color       = $color
+                timestamp   = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+                footer      = @{ text = "AI Bridge ($nodeTag) | Owner $OwnerUin" }
+            }
+        )
+    } | ConvertTo-Json -Depth 6 -Compress
+    $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+    for ($tryN = 0; $tryN -lt 2; $tryN++) {
+        $chId = Get-MwDiscordChannelId $channelKey ($tryN -gt 0)
         if (-not $chId -or $chId -notmatch '^\d{15,22}$') { return $false }
-        if ($title.Length -gt 240) { $title = $title.Substring(0, 240) }
-        if ($description.Length -gt 3800) { $description = $description.Substring(0, 3800) + "..." }
-        $nodeTag = if ($script:IsGithubRunner) { "GH-24/7" } else { "PC" }
-        $payload = @{
-            embeds = @(
-                @{
-                    title       = $title
-                    description = $description
-                    color       = $color
-                    timestamp   = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
-                    footer      = @{ text = "AI Bridge ($nodeTag) | Owner $OwnerUin" }
-                }
-            )
-        } | ConvertTo-Json -Depth 6 -Compress
-        $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
-        $req = [Net.HttpWebRequest]::Create("https://discord.com/api/v10/channels/$chId/messages")
-        $req.Method = "POST"
-        $req.UserAgent = "DiscordBot (mw_ai_bridge, 2.0)"
-        $req.ContentType = "application/json; charset=utf-8"
-        $req.Headers.Add("Authorization", "Bot $tok")
-        $req.Timeout = 4000
-        $req.ReadWriteTimeout = 4000
-        $req.KeepAlive = $false
-        $req.ContentLength = $bytes.Length
-        $st = $req.GetRequestStream()
-        try { $st.Write($bytes, 0, $bytes.Length) } finally { $st.Close() }
-        $resp = $req.GetResponse()
-        try { $resp.Close() } catch {}
-        return $true
-    } catch {
-        Write-BridgeLog "[DISCORD-NOTIFY] ERR ch=$channelKey msg=$($_.Exception.Message)"
-        return $false
+        try {
+            $req = [Net.HttpWebRequest]::Create("https://discord.com/api/v10/channels/$chId/messages")
+            $req.Method = "POST"
+            $req.UserAgent = "DiscordBot (mw_ai_bridge, 2.0)"
+            $req.ContentType = "application/json; charset=utf-8"
+            $req.Headers.Add("Authorization", "Bot $tok")
+            $req.Timeout = 4000
+            $req.ReadWriteTimeout = 4000
+            $req.KeepAlive = $false
+            $req.ContentLength = $bytes.Length
+            $st = $req.GetRequestStream()
+            try { $st.Write($bytes, 0, $bytes.Length) } finally { $st.Close() }
+            $resp = $req.GetResponse()
+            try { $resp.Close() } catch {}
+            return $true
+        } catch {
+            $sc = Get-HttpStatus $_.Exception
+            if ($sc -eq 404 -and $tryN -eq 0) {
+                $script:MwDiscordChannelsCache = $null
+                $script:MwDiscordChannelsMtime = [DateTime]::MinValue
+                continue
+            }
+            Write-BridgeLog "[DISCORD-NOTIFY] ERR ch=$channelKey($chId) http=$sc msg=$($_.Exception.Message)"
+            return $false
+        }
     }
+    return $false
 }
 
 function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
@@ -10419,24 +10546,24 @@ function Invoke-FindBusyRoomAndConnect([string]$mapMode = "both", [string]$conne
     }
     switch ($connectKind) {
         "chat" {
-            $res = Start-AiChatBridge $uidArg "" $rosterText $recentMap $false
+            $res = Start-AiChatBridge $uidArg "" $rosterText $recentMap
             $finalMsg = "Đã quét phòng đông ($pickedSummary) -> $res"
         }
         "mic" {
-            $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $false
+            $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $false $false
             $finalMsg = "Đã quét phòng đông ($pickedSummary) -> $res"
         }
         "mic_listen" {
-            $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $true $false
+            $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $true $false $false
             $finalMsg = "Đã quét phòng đông ($pickedSummary) -> $res"
         }
         "mic_speak" {
-            $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $true
+            $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $false $true
             $finalMsg = "Đã quét phòng đông ($pickedSummary) -> $res"
         }
         default {
-            $rChat = Start-AiChatBridge $uidArg "" $rosterText $recentMap $false
-            $rMic  = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $false
+            $rChat = Start-AiChatBridge $uidArg "" $rosterText $recentMap
+            $rMic  = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $false $false
             $finalMsg = "Đã quét phòng đông ($pickedSummary) -> Chat: $rChat | Mic: $rMic"
         }
     }
@@ -10682,21 +10809,26 @@ function Invoke-No1001SwarmAttack([string]$kind, [string]$rawTarget, [string]$ar
     $resLine = ""
     $swW = [System.Diagnostics.Stopwatch]::StartNew()
     $tagPref = if ($k -eq "xoanguoi") { "XOANGUOI_RES " } else { "BOTLAG_RES " }
+    $readTask = $null
     while ($swW.ElapsedMilliseconds -lt 6500) {
-        if ($proc.HasExited) {
-            $rem = $proc.StandardOutput.ReadToEnd()
-            foreach ($rl in ($rem -split "`r?`n")) {
-                if ($rl.StartsWith($tagPref)) { $resLine = $rl.Substring($tagPref.Length).Trim(); break }
-            }
-            break
+        if ($null -eq $readTask) {
+            if ($proc.HasExited) { break }
+            $readTask = $proc.StandardOutput.ReadLineAsync()
         }
-        $readTask = $proc.StandardOutput.ReadLineAsync()
         if ($readTask.Wait(400)) {
             $ln = $readTask.Result
-            if ($ln -and $ln.StartsWith($tagPref)) {
+            $readTask = $null
+            if ($null -eq $ln) { break }
+            if ($ln.StartsWith($tagPref)) {
                 $resLine = $ln.Substring($tagPref.Length).Trim()
                 break
             }
+        } elseif ($proc.HasExited) {
+            if ($readTask.Wait(300)) {
+                $ln = $readTask.Result
+                if ($ln -and $ln.StartsWith($tagPref)) { $resLine = $ln.Substring($tagPref.Length).Trim() }
+            }
+            break
         }
     }
     $jRes = $null
@@ -10931,7 +11063,7 @@ public static class MwMusicPlayer {
     private static int _gen = 0;
     private static string _title = "";
     private static string _chan = "";
-    private static int _vol = 80;
+    private static int _vol = 45;
     private static bool _repeat = true;
     private static string _eq = "hifi";
 
@@ -11557,6 +11689,8 @@ public static class MwMusicPlayer {
                         psi.RedirectStandardError = true;
                         psi.StandardOutputEncoding = Encoding.UTF8;
                         psi.StandardErrorEncoding = Encoding.UTF8;
+                        psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+                        psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
 
                         var dl = new Process();
                         dl.StartInfo = psi;
@@ -11922,7 +12056,26 @@ function Stop-AllAiMusic {
     } catch {}
     try {
         $uidFile = Join-Path $script:BridgeDir "mw_local_music_uid.txt"
-        if (Test-Path $uidFile) { Remove-Item -Path $uidFile -Force -ErrorAction SilentlyContinue }
+        if (Test-Path $uidFile) {
+            $keep = New-Object System.Collections.Generic.List[string]
+            foreach ($ln in @(Get-Content $uidFile -ErrorAction SilentlyContinue)) {
+                $t = ([string]$ln).Trim()
+                $parts = $t -split '\|'
+                if ($parts.Count -lt 2) { continue }
+                $uPid = 0
+                if (-not [int]::TryParse($parts[1].Trim(), [ref]$uPid) -or $uPid -le 0) { continue }
+                try {
+                    $pr = [System.Diagnostics.Process]::GetProcessById($uPid)
+                    if ($pr -and (-not $pr.HasExited)) { $keep.Add("$($parts[0].Trim())|$uPid") }
+                    if ($pr) { $pr.Dispose() }
+                } catch {}
+            }
+            if ($keep.Count -gt 0) {
+                [IO.File]::WriteAllText($uidFile, (($keep.ToArray() -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+            } else {
+                Remove-Item -Path $uidFile -Force -ErrorAction SilentlyContinue
+            }
+        }
     } catch {}
     return $killed
 }
@@ -14055,6 +14208,22 @@ while ($true) {
                     $plan = @{ action = "mic_speak_only"; target = "0"; arg = $Matches[1].Trim(); arg2 = "add"; reply = "" }
                 } elseif ($qNorm -match '^\??(?:loa\s*tong|loatong|phat\s*mic|phatmic|phat\s*loa|noi\s*\d+\s*(?:map|phong)|noi)\s+(?:them|add)\s+(.+)$' -and $Matches[1] -notmatch '^(?:chat|mic|chuyen|phong|nhac)\b') {
                     $plan = @{ action = "mic_speak_only"; target = "0"; arg = $Matches[1].Trim(); arg2 = "add"; reply = "" }
+                } elseif ($qNorm -match '(?:qu(?:ye|e)t\s*phong|tim\s*phong|san\s*phong|loc\s*phong).*(?:noi\s*chat|noichat|noi\s*mic|noimic|noi\s*(?:ca\s*2|ca\s*hai|full)|nghe\s*1\s*chieu|chi\s*nghe|loa\s*tong|noi\s*1\s*chieu|noi\s*thoai)' -or $qNorm -match '^\??(?:(?:bat|mo)\s+)?(?:noi\s*(?:chat|mic|ca\s*2|ca\s*hai|full|1\s*chieu)|noichat|noimic|nghe\s*1\s*chieu|chi\s*nghe|loa\s*tong|loatong)\s+(?:(?:\d+\s+)?phong\s+(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random|hat|tro\s*chuyen|tam\s*su|chill|dam\s*cuoi|cuoi|tim\s*ny|to\s*tinh)|(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random)\b)') {
+                    $fcMap = "both"
+                    if ($qNorm -match '\b(dam\s*cuoi|cuoi|ket\s*hon)\b') { $fcMap = "cuoi" }
+                    elseif ($qNorm -match '\b(tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho)\b') { $fcMap = "timny" }
+                    elseif ($qNorm -match '\b(hat|karaoke)\b') { $fcMap = "hat" }
+                    elseif ($qNorm -match '\b(tro\s*chuyen|tam\s*su|chill)\b') { $fcMap = "chat" }
+                    elseif ($qNorm -match '\b(\d{10,18})\b') { $fcMap = $Matches[1] }
+                    $fcKind = "both"
+                    if ($qNorm -match '(?:noi\s*(?:ca\s*2|ca\s*hai|full)|mic\s*(?:va|voi|\+|&)\s*chat|chat\s*(?:va|voi|\+|&)\s*mic)') { $fcKind = "both" }
+                    elseif ($qNorm -match '(?:nghe\s*1\s*chieu|chi\s*nghe)') { $fcKind = "mic_listen" }
+                    elseif ($qNorm -match '(?:loa\s*tong|loatong|noi\s*1\s*chieu)') { $fcKind = "mic_speak" }
+                    elseif ($qNorm -match '(?:noi\s*chat|noichat)') { $fcKind = "chat" }
+                    elseif ($qNorm -match '(?:noi\s*mic|noimic|noi\s*thoai)') { $fcKind = "mic" }
+                    $fcCnt = 1
+                    if ($qNorm -match '\b([2-4])\s*(?:phong|map)\b' -or $qNorm -match '(?:chat|mic|full|tong|chieu)\s+([2-4])\b') { $fcCnt = [int]$Matches[1] }
+                    $plan = @{ action = "find_connect_busy"; target = "0"; arg = "$fcMap|$fcKind|$fcCnt"; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^\??(?:(?:bat|mo|lam(?:\s+cai)?|chay)\s+)?\??(?:noi\s*(?:cung\s*luc(?:\s+(?:het|ca|toan\s*bo))?(?:\s+\d+\s*(?:map|phong))?|het(?:\s+(?:ca\s*)?\d*\s*(?:map|phong))?|ca\s*\d+\s*(?:map|phong)|toan\s*bo(?:\s+\d*\s*(?:map|phong))?|tat\s*ca(?:\s+\d*\s*(?:map|phong))?|\d+\s*(?:map|phong)|1\s*chieu|mot\s*chieu|sang)|noi4map|loa\s*tong|loatong|phat\s*mic(?:\s+(?:het|ca|cung\s*luc|\d+\s*(?:map|phong)))?|phatmic|phat\s*loa(?:\s+(?:tong|het|ca|\d+\s*(?:map|phong)))?)(?:\s+(.+))?$') {
                     $spRaw = if ($Matches[1]) { $Matches[1].Trim() } else { "" }
                     $spFlag = if ($qNorm -match '(?:4\s*(?:map|phong)|het\s*4|ca\s*4|toan\s*bo|tat\s*ca|noi4map)') { "autofill4" } else { "" }
@@ -14091,22 +14260,6 @@ while ($true) {
                     $plan = @{ action = "antimic_status"; target = "0"; arg = ""; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:tat|dung|stop|ngat|ngung|huy)\s*(?:ket\s*noi|noi\s*phong|theo\s*doi\s*phong|noi\s*(?:ca\s*2|ca\s*hai|full)|ca\s*2|ca\s*hai|full|ca\s*mic\s*(?:ca|va|voi|\+)\s*chat|ca\s*chat\s*(?:ca|va|voi|\+)\s*mic|mic\s*(?:va|voi|\+|ca)\s*chat|chat\s*(?:va|voi|\+|ca)\s*mic)$') {
                     $plan = @{ action = "botmic_stop"; target = "0"; arg = "both"; arg2 = ""; reply = "" }
-                } elseif ($qNorm -match '(?:qu(?:ye|e)t\s*phong|tim\s*phong|san\s*phong|loc\s*phong).*(?:noi\s*chat|noichat|noi\s*mic|noimic|noi\s*(?:ca\s*2|ca\s*hai|full)|nghe\s*1\s*chieu|chi\s*nghe|loa\s*tong|noi\s*1\s*chieu|noi\s*thoai)' -or $qNorm -match '^(?:noi\s*(?:chat|mic|ca\s*2|ca\s*hai|full)|noichat|noimic)\s+(?:phong\s*)?(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random)\b') {
-                    $fcMap = "both"
-                    if ($qNorm -match '\b(dam\s*cuoi|cuoi|ket\s*hon)\b') { $fcMap = "cuoi" }
-                    elseif ($qNorm -match '\b(tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho)\b') { $fcMap = "timny" }
-                    elseif ($qNorm -match '\b(hat|karaoke)\b') { $fcMap = "hat" }
-                    elseif ($qNorm -match '\b(tro\s*chuyen|tam\s*su|chill)\b') { $fcMap = "chat" }
-                    elseif ($qNorm -match '\b(\d{10,18})\b') { $fcMap = $Matches[1] }
-                    $fcKind = "both"
-                    if ($qNorm -match '(?:noi\s*(?:ca\s*2|ca\s*hai|full)|mic\s*(?:va|voi|\+|&)\s*chat|chat\s*(?:va|voi|\+|&)\s*mic)') { $fcKind = "both" }
-                    elseif ($qNorm -match '(?:nghe\s*1\s*chieu|chi\s*nghe)') { $fcKind = "mic_listen" }
-                    elseif ($qNorm -match '(?:loa\s*tong|noi\s*1\s*chieu)') { $fcKind = "mic_speak" }
-                    elseif ($qNorm -match '(?:noi\s*chat|noichat)') { $fcKind = "chat" }
-                    elseif ($qNorm -match '(?:noi\s*mic|noimic|noi\s*thoai)') { $fcKind = "mic" }
-                    $fcCnt = 1
-                    if ($qNorm -match '\b([2-4])\s*(?:phong|map)\b' -or $qNorm -match '(?:chat|mic|full|tong|chieu)\s+([2-4])\b') { $fcCnt = [int]$Matches[1] }
-                    $plan = @{ action = "find_connect_busy"; target = "0"; arg = "$fcMap|$fcKind|$fcCnt"; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:qu(?:ye|e)t\s*phong|tim\s*phong|san\s*phong|xem\s*phong(?:\s*dong|\s*co\s*nguoi|\s*dang\s*mo)?|phong\s*(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|dang\s*mo))(?:\s+(.+))?$') {
                     $scMap = "both"
                     if ($qNorm -match '\b(dam\s*cuoi|cuoi|ket\s*hon)\b') { $scMap = "cuoi" }
@@ -14203,11 +14356,13 @@ while ($true) {
                         $bmSpoof = if ($cleanParts.Count -ge 2) { $cleanParts[1] } else { "" }
                         $plan = @{ action = "botmic_de"; target = "0"; arg = $bmTgt; arg2 = $bmSpoof; reply = "de" }
                     }
-                } elseif ($qNorm -match '^(?:(?:check|kt|kiem\s*tra|xem|quet|scan|tim|ds|danh\s*sach|list|co)\s+)?(?:cac\s+)?phong(?:\s+(?:hien\s*tai\s*)?dang\s*mo|\s+dang\s*mo|\s+hien\s*tai|\s+nao\s*(?:dang\s*)?mo|\s+hat|\s+chat|\s+tro\s*chuyen|\s+cloud|\s+con\s*cho|\s+khong\s*khoa)(?:\s+(.+))?$' -or $qNorm -match '^(?:quet\s*phong|phongdangmo|dangmo|scan\s*rooms?)(?:\s+(.+))?$') {
+                } elseif ($qNorm -match '^(?:(?:check|kt|kiem\s*tra|xem|quet|scan|tim|ds|danh\s*sach|list|co)\s+)?(?:cac\s+)?phong(?:\s+(?:hien\s*tai\s*)?dang\s*mo|\s+dang\s*mo|\s+hien\s*tai|\s+nao\s*(?:dang\s*)?mo|\s+hat|\s+chat|\s+tro\s*chuyen|\s+dam\s*cuoi|\s+cuoi|\s+tim\s*ny|\s+to\s*tinh|\s+cloud|\s+con\s*cho|\s+khong\s*khoa)(?:\s+(.+))?$' -or $qNorm -match '^(?:quet\s*phong|phongdangmo|dangmo|scan\s*rooms?)(?:\s+(.+))?$') {
                     $sRest = if ($Matches[1]) { $Matches[1].Trim() } else { "" }
                     $sMode = "both"
                     $sFlt  = ""
-                    if ($qNorm -match '\b(hat|karaoke)\b') { $sMode = "hat" }
+                    if ($qNorm -match '\b(dam\s*cuoi|cuoi|ket\s*hon)\b') { $sMode = "cuoi" }
+                    elseif ($qNorm -match '\b(tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho|\bny\b)\b') { $sMode = "ny" }
+                    elseif ($qNorm -match '\b(hat|karaoke)\b') { $sMode = "hat" }
                     elseif ($qNorm -match '\b(tro\s*chuyen|tam\s*su|chill)\b' -or ($qNorm -match '\bchat\b' -and $qNorm -notmatch '\bkhoa\s*chat\b')) { $sMode = "chat" }
                     if ($qNorm -match '\b(con\s*cho|chua\s*day|vao\s*duoc)\b') { $sFlt = "con cho" }
                     elseif ($qNorm -match '\b(khong\s*khoa|ko\s*khoa|open)\b') { $sFlt = "mo" }
@@ -14215,6 +14370,8 @@ while ($true) {
                     elseif ($qNorm -match '\bcloud\b') { $sFlt = "cloud" }
                     if ($sRest) {
                         if ($sRest -match '^\d{10,18}$') { $sMode = $sRest }
+                        elseif ($sRest -match '^(?:dam\s*cuoi|cuoi|ket\s*hon)$') { $sMode = "cuoi" }
+                        elseif ($sRest -match '^(?:tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho|ny)$') { $sMode = "ny" }
                         elseif ($sRest -match '^(?:hat|chat|tro\s*chuyen|both|all|cloud|con\s*cho|khong\s*khoa|ko\s*khoa|mo|khoa)$') {
                             if ($sRest -in @("hat","chat","tro chuyen")) { $sMode = $sRest }
                             elseif ($sRest -notin @("both","all")) { $sFlt = $sRest }
@@ -14307,7 +14464,7 @@ while ($true) {
                 } elseif ($qNorm -match '^(?:ds|danh\s*sach|list|kho|xem)\s*nhac(?:\s+down(?:loads?)?)?$' -or $qNorm -match '(?:hien\s*tai\s+|bay\s*gio\s+|trong\s*kho\s+|bot\s+|em\s+)?co\s+(?:bao\s*nhieu|nhieu|may|nhung|cac)?\s*(?:bai\s*)?(?:nhac|bai\s*hat)(?:\s+(?:nao|gi|vay|the|a|khong|ko|nhi|the\s*em|vay\s*em))?$' -or $qNorm -match '^(?:ke|liet\s*ke)\s*(?:ten\s*)?(?:cac\s*|nhung\s*)?(?:bai\s*)?(?:nhac|bai\s*hat)') {
                     $plan = @{ action = "music_list"; target = "0"; arg = ""; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:doi\s*bai|bai\s*tiep|next\s*nhac|chuyen\s*bai|qua\s*bai)$') {
-                    $plan = @{ action = "music_play"; target = "0"; arg = "next"; arg2 = "80"; reply = "" }
+                    $plan = @{ action = "music_play"; target = "0"; arg = "next"; arg2 = "45"; reply = "" }
                 } elseif ($qNorm -match '^(?:(?:thoi|hay|giup|lam\s*on)\s+)?(?:tat|dung|stop|ngung|ngat|huy|bo|im|tắt)\s*(?:tieng\s*)?(?:nhac|bai\s*hat|bai\s*nay|loa\s*nhac|music)(?:\s+(?:di|dum|gium|ho|giup|nha|nhe|nua|ngay|luon|em|oi|a|voi|nao|di\s*em|nha\s*em|nhe\s*em|di\s*nha|di\s*nhe))*$' -or $qNorm -match '^(?:dung|khong|ko)\s+(?:bat|phat|mo)\s*nhac(?:\s+nua)?$' -or $qNorm -match '^\??(?:stopnhac|tatnhac|musicstop|dungnhac|ngungnhac)$' -or $qNorm -match '^nhac\s+(?:stop|tat|dung|ngung|off)(?:\s+(?:di|nha|nhe|dum|gium))?$' -or ($qNorm -match '^(?:tat|stop|dung|ngung)(?:\s+(?:di|dum|gium|ho|nha|nhe|em|oi))?$' -and (Test-AnyMusicPlaying))) {
                     $plan = @{ action = "music_stop"; target = "0"; arg = ""; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:tam\s*dung|pause)\s*nhac$' -or $qNorm -match '^nhac\s+(?:pause|tam\s*dung)$') {
@@ -14350,7 +14507,7 @@ while ($true) {
                     $plan = @{ action = "music_status"; target = "0"; arg = ""; arg2 = ""; reply = "" }
                 } elseif ($qLow -match '^(?:nh[aạ]c|b[aậ]t\s*(?:nh[aạ]c|b[aà]i)|m[oở]\s*(?:nh[aạ]c|b[aà]i)|ph[aá]t\s*(?:nh[aạ]c|b[aà]i)|play|music)\s+(.+)$') {
                     $rawSong = $Matches[1].Trim()
-                    $mVol = "80"
+                    $mVol = "45"
                     if ($rawSong -match '(?i)(?:^|\s)(?:vol(?:ume)?|am\s*luong|âm\s*lượng)\s*[:=]?\s*(\d{1,3})\s*%?(?=\s|$)') {
                         $mVol = $Matches[1]
                         $rawSong = ($rawSong -replace '(?i)(?:^|\s)(?:vol(?:ume)?|am\s*luong|âm\s*lượng)\s*[:=]?\s*\d{1,3}\s*%?(?=\s|$)', ' ').Trim()
@@ -14866,8 +15023,8 @@ while ($true) {
                         $cbRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
                         $cbSpoof = if ($plan.arg2) { [string]$plan.arg2 } else { "" }
                         $cbNorm = (Remove-Diacritics $cbRaw.ToLower()).Trim()
-                        if ($cbNorm -and ($cbNorm -notmatch '\d{5,}') -and ($cbNorm -match 'phong|dong|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|hat|tro\s*chuyen|tim\s*ny|dam\s*cuoi|tu\s*tim')) {
-                            $cbMode = if ($cbNorm -match '\bhat\b|karaoke') { "hat" } elseif ($cbNorm -match 'tro\s*chuyen|tam\s*su|chill') { "chat" } elseif ($cbNorm -match 'dam\s*cuoi|cuoi') { "cuoi" } elseif ($cbNorm -match 'tim\s*ny|to\s*tinh|\bny\b') { "ny" } else { "both" }
+                        if ($cbNorm -and ($cbNorm -notmatch '\d{5,}') -and ($cbNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b')) {
+                            $cbMode = if ($cbNorm -match '\bhat\b|karaoke') { "hat" } elseif ($cbNorm -match '\b(?:tro\s*chuyen|tam\s*su|chill)\b') { "chat" } elseif ($cbNorm -match '\b(?:dam\s*cuoi|cuoi)\b') { "cuoi" } elseif ($cbNorm -match '\b(?:tim\s*ny|to\s*tinh|ny)\b') { "ny" } else { "both" }
                             $cbCnt = if ($cbNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
                             $cbMsg = Invoke-FindBusyRoomAndConnect $cbMode "chat" $cbCnt $roster $RecentPlayers
                         } else {
@@ -14887,13 +15044,27 @@ while ($true) {
                     } elseif ($act -eq "mic_speak_only") {
                         $spRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
                         $spFlag = if ($plan.arg2) { [string]$plan.arg2 } else { "" }
-                        $spMsg = Start-AiMicBridge $spRaw $spFlag $roster $RecentPlayers $false $false $false $true
+                        $spNorm = (Remove-Diacritics $spRaw.ToLower()).Trim()
+                        if ($spNorm -and ($spNorm -notmatch '\d{5,}') -and ($spNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b')) {
+                            $spMode = if ($spNorm -match '\bhat\b|karaoke') { "hat" } elseif ($spNorm -match '\b(?:tro\s*chuyen|tam\s*su|chill)\b') { "chat" } elseif ($spNorm -match '\b(?:dam\s*cuoi|cuoi)\b') { "cuoi" } elseif ($spNorm -match '\b(?:tim\s*ny|to\s*tinh|ny)\b') { "ny" } else { "both" }
+                            $spCnt = if ($spNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
+                            $spMsg = Invoke-FindBusyRoomAndConnect $spMode "mic_speak" $spCnt $roster $RecentPlayers
+                        } else {
+                            $spMsg = Start-AiMicBridge $spRaw $spFlag $roster $RecentPlayers $false $false $false $true
+                        }
                         $replyLines = @($spMsg)
                         Write-BridgeLog "[AI-SPEAK-ONLY] start raw='$spRaw' flag='$spFlag' -> $spMsg"
                     } elseif ($act -eq "mic_listen_only") {
                         $loRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
                         $loFlag = if ($plan.arg2) { [string]$plan.arg2 } else { "" }
-                        $loMsg = Start-AiMicBridge $loRaw $loFlag $roster $RecentPlayers $false $true $false
+                        $loNorm = (Remove-Diacritics $loRaw.ToLower()).Trim()
+                        if ($loNorm -and ($loNorm -notmatch '\d{5,}') -and ($loNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b')) {
+                            $loMode = if ($loNorm -match '\bhat\b|karaoke') { "hat" } elseif ($loNorm -match '\b(?:tro\s*chuyen|tam\s*su|chill)\b') { "chat" } elseif ($loNorm -match '\b(?:dam\s*cuoi|cuoi)\b') { "cuoi" } elseif ($loNorm -match '\b(?:tim\s*ny|to\s*tinh|ny)\b') { "ny" } else { "both" }
+                            $loCnt = if ($loNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
+                            $loMsg = Invoke-FindBusyRoomAndConnect $loMode "mic_listen" $loCnt $roster $RecentPlayers
+                        } else {
+                            $loMsg = Start-AiMicBridge $loRaw $loFlag $roster $RecentPlayers $false $true $false
+                        }
                         $replyLines = @($loMsg)
                         Write-BridgeLog "[AI-LISTEN-ONLY] start raw='$loRaw' flag='$loFlag' -> $loMsg"
                     } elseif ($act -eq "mic_listen_private") {
@@ -14905,8 +15076,8 @@ while ($true) {
                         $mbRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
                         $mbSpoof = if ($plan.arg2) { [string]$plan.arg2 } else { "" }
                         $mbNorm = (Remove-Diacritics $mbRaw.ToLower()).Trim()
-                        if ($mbNorm -and ($mbNorm -notmatch '\d{5,}') -and ($mbNorm -match 'phong|dong|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|hat|tro\s*chuyen|tim\s*ny|dam\s*cuoi|tu\s*tim')) {
-                            $mbMode = if ($mbNorm -match '\bhat\b|karaoke') { "hat" } elseif ($mbNorm -match 'tro\s*chuyen|tam\s*su|chill') { "chat" } elseif ($mbNorm -match 'dam\s*cuoi|cuoi') { "cuoi" } elseif ($mbNorm -match 'tim\s*ny|to\s*tinh|\bny\b') { "ny" } else { "both" }
+                        if ($mbNorm -and ($mbNorm -notmatch '\d{5,}') -and ($mbNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b')) {
+                            $mbMode = if ($mbNorm -match '\bhat\b|karaoke') { "hat" } elseif ($mbNorm -match '\b(?:tro\s*chuyen|tam\s*su|chill)\b') { "chat" } elseif ($mbNorm -match '\b(?:dam\s*cuoi|cuoi)\b') { "cuoi" } elseif ($mbNorm -match '\b(?:tim\s*ny|to\s*tinh|ny)\b') { "ny" } else { "both" }
                             $mbCnt = if ($mbNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
                             $mbMsg = Invoke-FindBusyRoomAndConnect $mbMode "mic" $mbCnt $roster $RecentPlayers
                         } else {
@@ -14916,7 +15087,14 @@ while ($true) {
                         Write-BridgeLog "[AI-MICBRIDGE] start raw='$mbRaw' spoof='$mbSpoof' -> $mbMsg"
                     } elseif ($act -eq "mic_chat_bridge_start") {
                         $mcRaw = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "" }
-                        $mcMsg = Start-AiMicBridge $mcRaw "" $roster $RecentPlayers $true
+                        $mcNorm = (Remove-Diacritics $mcRaw.ToLower()).Trim()
+                        if ($mcNorm -and ($mcNorm -notmatch '\d{5,}') -and ($mcNorm -match '\bphong\b|\b(?:dong\s+(?:nguoi|nhat)|co\s*nguoi|san\s*nguoi|ngau\s*nhien|bat\s*ky|tu\s*tim|random)\b|\b(?:map\s+)?(?:tro\s*chuyen|tam\s*su|tim\s*ny|to\s*tinh|dam\s*cuoi)\b')) {
+                            $mcMode = if ($mcNorm -match '\bhat\b|karaoke') { "hat" } elseif ($mcNorm -match '\b(?:tro\s*chuyen|tam\s*su|chill)\b') { "chat" } elseif ($mcNorm -match '\b(?:dam\s*cuoi|cuoi)\b') { "cuoi" } elseif ($mcNorm -match '\b(?:tim\s*ny|to\s*tinh|ny)\b') { "ny" } else { "both" }
+                            $mcCnt = if ($mcNorm -match '\b([2-4])\b') { [int]$Matches[1] } else { 1 }
+                            $mcMsg = Invoke-FindBusyRoomAndConnect $mcMode "both" $mcCnt $roster $RecentPlayers
+                        } else {
+                            $mcMsg = Start-AiMicBridge $mcRaw "" $roster $RecentPlayers $true
+                        }
                         $replyLines = @($mcMsg)
                         Write-BridgeLog "[AI-MIC+CHAT-BRIDGE] start raw='$mcRaw' -> $mcMsg"
                     } elseif ($act -eq "mic_bridge_stop") {
@@ -15145,7 +15323,7 @@ while ($true) {
                             $replyLines = @("Hai~ Em đã đặt sẵn mức loa phòng là ${newRv}% (sẽ áp dụng ngay khi bật /AI botmic).")
                         }
                     } elseif ($act -eq "music_vol") {
-                        $rawNum = if ($plan.arg -match '(\d{1,3})') { [int]$Matches[1] } else { 80 }
+                        $rawNum = if ($plan.arg -match '(\d{1,3})') { [int]$Matches[1] } else { 45 }
                         if ((-not (Test-AnyMusicPlaying)) -and ([MwAiVoiceRunner]::IsRelayActive() -or [MwAiVoiceHub]::IsActive())) {
                             $newRv = [Math]::Max(0, [Math]::Min(200, $rawNum))
                             $script:AiBotmicVol = $newRv
@@ -15561,7 +15739,7 @@ while ($true) {
                                 }
                                 Write-BridgeLog "[CHAIN #$si] music_vol $($step.arg)"
                             } elseif ($sAct -eq "music_play") {
-                                $mVolC = if ($step.arg2 -match '^\d{1,3}$') { [int]$step.arg2 } else { 80 }
+                                $mVolC = if ($step.arg2 -match '^\d{1,3}$') { [int]$step.arg2 } else { 45 }
                                 $null = Start-AiRoomMusic ([string]$step.arg) $mVolC $true
                                 $chainExecuted++
                                 Write-BridgeLog "[CHAIN #$si] music_play $($step.arg)"
@@ -15637,6 +15815,6 @@ while ($true) {
         try { Write-BridgeLog "[MAIN-ERR] $($_.Exception.Message) @ line $($_.InvocationInfo.ScriptLineNumber)" } catch {}
         Start-Sleep -Milliseconds 300
     }
-    $hotMode = $script:AiChatBridgeOn -or $script:HeadlessAiActive -or [MwHeadlessAiFollower]::IsAlive() -or [MwAiChatHub]::IsAlive() -or [MwAiVoiceHub]::IsActive() -or [MwAiChatWatchRunner]::IsAlive() -or (([DateTime]::UtcNow - $script:LastActivityUtc).TotalSeconds -lt 6.0)
+    $hotMode = $script:AiChatBridgeOn -or $script:HeadlessAiActive -or [MwHeadlessAiFollower]::IsAlive() -or ([MwAiChatHub]::CountAlive() -gt 0) -or [MwAiVoiceHub]::IsActive() -or [MwAiChatWatchRunner]::IsAlive() -or (([DateTime]::UtcNow - $script:LastActivityUtc).TotalSeconds -lt 6.0)
     Start-Sleep -Milliseconds $(if ($hotMode) { 120 } else { 250 })
 }
