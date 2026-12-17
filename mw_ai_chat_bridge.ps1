@@ -11351,72 +11351,89 @@ public static class MwMusicPlayer {
                         }
                     }
                     string cacheMp3 = Path.Combine(baseDir, cachePrefix + ".mp3");
-                    CleanupCachePrefix(baseDir, cachePrefix);
                     string outTpl = Path.Combine(baseDir, cachePrefix + ".%(ext)s");
-                    string target = isUrl ? query.Trim() : ("ytsearch1:" + query.Trim());
-
-                    var psi = new ProcessStartInfo();
-                    psi.FileName = File.Exists(pyExe) ? pyExe : "yt-dlp";
+                    string[] attempts = isUrl
+                        ? new[] { query.Trim() }
+                        : new[] { "ytsearch1:" + query.Trim(), "scsearch1:" + query.Trim() };
                     string prefix = File.Exists(pyExe) ? "-m yt_dlp " : "";
                     string ffArg = (!string.IsNullOrEmpty(ffmpegDir) && Directory.Exists(ffmpegDir)) ? ("--ffmpeg-location " + QuoteArg(ffmpegDir) + " ") : "";
-                    psi.Arguments = prefix + "-x --audio-format mp3 --audio-quality 0 --no-playlist --max-filesize 25M --extractor-args \"youtube:player_client=android,web\" " + ffArg + "--print after_move:title -o " + QuoteArg(outTpl) + " -- " + QuoteArg(target);
-                    psi.WorkingDirectory = baseDir;
-                    psi.UseShellExecute = false;
-                    psi.CreateNoWindow = true;
-                    psi.RedirectStandardOutput = true;
-                    psi.RedirectStandardError = true;
-                    psi.StandardOutputEncoding = Encoding.UTF8;
-                    psi.StandardErrorEncoding = Encoding.UTF8;
+                    bool dlOk = false;
+                    string gotTitle = "";
 
-                    var dl = new Process();
-                    dl.StartInfo = psi;
-                    if (!dl.Start()) {
-                        _notices.Enqueue("Bật nhạc chưa thành công.");
-                        return;
-                    }
-                    bool cancelledBeforeTrack = false;
-                    lock (_lk) {
+                    for (int ai = 0; ai < attempts.Length; ai++) {
                         if (Thread.VolatileRead(ref _gen) != myGen) {
-                            cancelledBeforeTrack = true;
+                            CleanupCachePrefix(baseDir, cachePrefix);
+                            return;
+                        }
+                        CleanupCachePrefix(baseDir, cachePrefix);
+                        string target = attempts[ai];
+                        string ytExtra = target.StartsWith("scsearch", StringComparison.OrdinalIgnoreCase)
+                            ? ""
+                            : "--js-runtimes node --remote-components ejs:github -f \"bestaudio/best\" ";
+
+                        var psi = new ProcessStartInfo();
+                        psi.FileName = File.Exists(pyExe) ? pyExe : "yt-dlp";
+                        psi.Arguments = prefix + ytExtra + "-x --audio-format mp3 --audio-quality 2 --no-playlist --max-filesize 30M " + ffArg + "--print after_move:title -o " + QuoteArg(outTpl) + " -- " + QuoteArg(target);
+                        psi.WorkingDirectory = baseDir;
+                        psi.UseShellExecute = false;
+                        psi.CreateNoWindow = true;
+                        psi.RedirectStandardOutput = true;
+                        psi.RedirectStandardError = true;
+                        psi.StandardOutputEncoding = Encoding.UTF8;
+                        psi.StandardErrorEncoding = Encoding.UTF8;
+
+                        var dl = new Process();
+                        dl.StartInfo = psi;
+                        if (!dl.Start()) continue;
+                        bool cancelledBeforeTrack = false;
+                        lock (_lk) {
+                            if (Thread.VolatileRead(ref _gen) != myGen) {
+                                cancelledBeforeTrack = true;
+                            } else {
+                                _dlProc = dl;
+                            }
+                        }
+                        if (cancelledBeforeTrack) {
+                            try { if (!dl.HasExited) dl.Kill(); } catch {}
+                            try { dl.Dispose(); } catch {}
+                            CleanupCachePrefix(baseDir, cachePrefix);
+                            return;
+                        }
+
+                        var outBuf = new StringBuilder();
+                        var errBuf = new StringBuilder();
+                        dl.OutputDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) outBuf.AppendLine(e.Data); };
+                        dl.ErrorDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) errBuf.AppendLine(e.Data); };
+                        dl.BeginOutputReadLine();
+                        dl.BeginErrorReadLine();
+
+                        bool done = dl.WaitForExit(35000);
+                        if (done) {
+                            dl.WaitForExit();
                         } else {
-                            _dlProc = dl;
+                            try { dl.Kill(); } catch {}
+                        }
+                        int ec = done ? dl.ExitCode : -1;
+                        lock (_lk) { if (_dlProc == dl) _dlProc = null; }
+                        try { dl.Dispose(); } catch {}
+
+                        if (Thread.VolatileRead(ref _gen) != myGen) {
+                            CleanupCachePrefix(baseDir, cachePrefix);
+                            return;
+                        }
+                        if (done && ec == 0 && File.Exists(cacheMp3)) {
+                            dlOk = true;
+                            gotTitle = outBuf.ToString().Trim();
+                            break;
                         }
                     }
-                    if (cancelledBeforeTrack) {
-                        try { if (!dl.HasExited) dl.Kill(); } catch {}
-                        try { dl.Dispose(); } catch {}
-                        CleanupCachePrefix(baseDir, cachePrefix);
-                        return;
-                    }
 
-                    var outBuf = new StringBuilder();
-                    var errBuf = new StringBuilder();
-                    dl.OutputDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) outBuf.AppendLine(e.Data); };
-                    dl.ErrorDataReceived += (s, e) => { if (!string.IsNullOrEmpty(e.Data)) errBuf.AppendLine(e.Data); };
-                    dl.BeginOutputReadLine();
-                    dl.BeginErrorReadLine();
-
-                    bool done = dl.WaitForExit(50000);
-                    if (done) {
-                        dl.WaitForExit();
-                    } else {
-                        try { dl.Kill(); } catch {}
-                    }
-                    int ec = done ? dl.ExitCode : -1;
-                    lock (_lk) { if (_dlProc == dl) _dlProc = null; }
-                    try { dl.Dispose(); } catch {}
-
-                    if (Thread.VolatileRead(ref _gen) != myGen) {
-                        CleanupCachePrefix(baseDir, cachePrefix);
-                        return;
-                    }
-                    if (!done || ec != 0 || !File.Exists(cacheMp3)) {
+                    if (!dlOk) {
                         CleanupCachePrefix(baseDir, cachePrefix);
                         _notices.Enqueue("Không tìm thấy hoặc không tải được bài '" + query + "'.");
                         return;
                     }
                     localPath = cacheMp3;
-                    string gotTitle = outBuf.ToString().Trim();
                     if (gotTitle.Length > 0) {
                         string[] lines = gotTitle.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                         if (lines.Length > 0) resolvedTitle = lines[lines.Length - 1].Trim();
