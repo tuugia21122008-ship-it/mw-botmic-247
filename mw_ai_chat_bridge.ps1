@@ -9825,7 +9825,9 @@ $script:MapPresetHat = @(
     @{ id = "79307735896623"; name = "Bật Mic Hát" },
     @{ id = "65245988414142"; name = "Hát ( Mới )" },
     @{ id = "38608769924054"; name = "Hát (new) [2.9]" },
-    @{ id = "20775800659889"; name = "Hát Version New" }
+    @{ id = "20775800659889"; name = "Hát Version New" },
+    @{ id = "36521411564844"; name = "Hát (Mới)" },
+    @{ id = "93841824859991"; name = "Hát Version New (2)" }
 )
 $script:MapPresetChat = @(
     @{ id = "79363677503906"; name = "Làng Chill" },
@@ -9836,7 +9838,9 @@ $script:MapPresetChat = @(
     @{ id = "48968188770383"; name = "tâm sự:3" },
     @{ id = "69326224032637"; name = "Nói chuyện" },
     @{ id = "76906829128475"; name = "Trò chuyện New" },
-    @{ id = "11576224664946"; name = "Map Trò Chuyện" }
+    @{ id = "11576224664946"; name = "Map Trò Chuyện" },
+    @{ id = "28979242605730"; name = "trò chuyện (2)" },
+    @{ id = "2750024525865";  name = "Trò chuyện New (2)" }
 )
 $script:MapPresetCuoi = @(
     @{ id = "33102335081745"; name = "Đám cưới" },
@@ -9926,36 +9930,49 @@ function Get-ScanPresetMaps([string]$mode = "both") {
             }
         }
     }
-    $lobby = @(Get-LiveLobbyMapIds 6)
-    $lblMode = "Sảnh VN + Hát/Chat/Cưới/NY"
+    $lobby = @(Get-LiveLobbyMapIds 12)
+    $lblMode = "Hát + Trò Chuyện + Đám Cưới + Tìm NY"
+    $rxHat  = '\bhat\b|karaoke|ca\s*nhac|bat\s*mic'
+    $rxChat = 'tro\s*chuyen|tam\s*su|noi\s*chuyen|\bchill\b|ket\s*ban|giao\s*luu'
+    $rxCuoi = 'dam\s*cuoi|ket\s*hon|wedding'
+    $rxNy   = 'tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho|tim\s*bo|nguoi\s*yeu'
+    $rxSoc  = "$rxHat|$rxChat|$rxCuoi|$rxNy"
     if ($m -match '^\d{10,18}$') {
         $mapIds.Add($m); $mapNames[$m] = "Map $m"; $lblMode = "Map $m"
     } elseif ($m -in @("hat","ca hat","karaoke")) {
         & $addList $script:MapPresetHat
-        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match '\bhat\b|karaoke|ca\s*nhac|bat\s*mic' })
+        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match $rxHat })
         & $addList $matched 50
         $lblMode = "Map Hát"
     } elseif ($m -in @("chat","tro chuyen","tam su","chill")) {
         & $addList $script:MapPresetChat
-        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match 'tro\s*chuyen|tam\s*su|noi\s*chuyen|chill|ket\s*ban|giao\s*luu' })
+        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match $rxChat })
         & $addList $matched 50
         $lblMode = "Map Trò Chuyện"
     } elseif ($m -in @("cuoi","dam cuoi","damcuoi","ket hon","wedding")) {
         & $addList $script:MapPresetCuoi
-        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match 'dam\s*cuoi|ket\s*hon|wedding|cuoi' })
+        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match $rxCuoi })
         & $addList $matched 50
         $lblMode = "Map Đám Cưới"
     } elseif ($m -in @("ny","tim ny","timny","kiem ny","to tinh","hen ho","dating")) {
         & $addList $script:MapPresetNy
-        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match 'tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho|tim\s*bo|nguoi\s*yeu' })
+        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match $rxNy })
         & $addList $matched 50
         $lblMode = "Map Tìm NY & Tỏ Tình"
-    } else {
+    } elseif ($m -in @("sanh","tat ca","all","toan bo")) {
         & $addList $script:MapPresetHat 110
         & $addList $script:MapPresetChat 110
         & $addList $script:MapPresetCuoi 110
         & $addList $script:MapPresetNy 110
         & $addList $lobby 110
+        $lblMode = "Toàn Sảnh VN"
+    } else {
+        & $addList $script:MapPresetHat 80
+        & $addList $script:MapPresetChat 80
+        & $addList $script:MapPresetCuoi 80
+        & $addList $script:MapPresetNy 80
+        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match $rxSoc })
+        & $addList $matched 80
     }
     return @{ ids = $mapIds; names = $mapNames; label = $lblMode }
 }
