@@ -14011,20 +14011,29 @@ while ($true) {
                         $replyLines = @($cfMsg)
                         Write-BridgeLog "[AI-CONNECT-FULL] mode=$cfM -> $cfMsg"
                     } elseif ($act -eq "botmic_stop") {
+                        $qStopNorm = (Remove-Diacritics ([string]$q).ToLower()).Trim()
+                        $isStopAll = ($plan.arg -eq "both") -or ($qStopNorm -match '^(?:tat|ngat|dung|off|stop)(?:\s+(?:all|het|toan\s*bo|tat\s*ca|mic|nhac|chat|noi))?$')
                         $stopped = Stop-AiBotmic
-                        $stoppedC = if ($plan.arg -eq "both") { Stop-AiBotchat } else { $false }
+                        $stoppedC = if ($isStopAll) { Stop-AiBotchat } else { $false }
                         $stoppedBridgeC = $false
-                        if ($plan.arg -eq "both" -and ($script:AiChatBridgeOn -or [MwAiChatHub]::CountAlive() -gt 0 -or ($script:AiActiveWatch -and $script:AiActiveWatch.mode -eq "noichat"))) {
+                        if ($isStopAll) {
+                            $hadBridge = ($script:AiChatBridgeOn -or [MwAiChatHub]::CountAlive() -gt 0 -or ($script:AiActiveWatch -and $script:AiActiveWatch.mode -eq "noichat"))
                             $null = Stop-AiChatBridge $false ""
-                            $stoppedBridgeC = $true
+                            $stoppedBridgeC = $hadBridge
                         }
                         $stoppedM = 0
-                        if ($plan.arg -eq "both" -and (-not ($stopped -or $stoppedC -or $stoppedBridgeC)) -and (Test-AnyMusicPlaying)) {
+                        if ($isStopAll) {
                             $stoppedM = Stop-AllAiMusic
                         }
-                        $anySt = ($stopped -or $stoppedC -or $stoppedBridgeC -or $stoppedM -gt 0)
-                        $replyLines = @(if ($stoppedM -gt 0) { "Hai~ Em đã tắt nhạc đang phát cho Onii-chan rồi nha~" } elseif ($anySt) { "Hai~ Em đã tắt sạch toàn bộ nối mic, loa tổng, nghe 1 chiều và nối chat cho Onii-chan rồi nha~" } else { "Hiện không có phiên mic, nối chat hay nhạc nào đang chạy ạ~" })
-                        Write-BridgeLog "[AI-BOTMIC] stop=$stopped stopChat=$stoppedC stopBridgeChat=$stoppedBridgeC stopMusic=$stoppedM"
+                        $orphanKilled = 0
+                        if ($isStopAll) {
+                            foreach ($op in @(Get-Process -Name mw_voice, mw_voice_relay -ErrorAction SilentlyContinue)) {
+                                try { Stop-Process -Id $op.Id -Force -ErrorAction SilentlyContinue; $orphanKilled++ } catch {}
+                            }
+                        }
+                        $anySt = ($stopped -or $stoppedC -or $stoppedBridgeC -or $stoppedM -gt 0 -or $orphanKilled -gt 0)
+                        $replyLines = @(if ($anySt) { "Hai~ Em đã tắt sạch toàn bộ nối mic, loa tổng, nghe 1 chiều, nối chat và nhạc cho Onii-chan rồi nha~" } else { "Hiện không có phiên mic, nối chat hay nhạc nào đang chạy ạ~" })
+                        Write-BridgeLog "[AI-BOTMIC] stop=$stopped stopChat=$stoppedC stopBridgeChat=$stoppedBridgeC stopMusic=$stoppedM orphan=$orphanKilled all=$isStopAll"
                     } elseif ($act -eq "botmic_de") {
                         $bmT = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "here" }
                         $bmS = if ($plan.arg2) { [string]$plan.arg2 } else { "" }
