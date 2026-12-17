@@ -502,7 +502,7 @@ jobs:
           $cloudHoldCfg = @{
             enabled = $true
             preset_key = "all"
-            target_per_map = 1
+            target_per_map = 3
             max_player = 6
             password = ""
             spawned_rooms = @{}
@@ -510,10 +510,10 @@ jobs:
             total_closed = 0
             ui_channel_id = 1581008838168023122
             ui_message_id = 0
-            last_log = "GitHub 24/7 bot-account Cloud Hold (7 maps)"
+            last_log = "GitHub 24/7 bot-account Cloud Hold (12 maps, 3-5 rooms/map)"
           } | ConvertTo-Json -Depth 4
           [System.IO.File]::WriteAllText("$PWD\mw_cloud_hold.json", $cloudHoldCfg, (New-Object System.Text.UTF8Encoding($false)))
-          Write-Host "[+] Configured GitHub 24/7 bot-account Cloud Hold: preset=all (7 live Hat & Tro chuyen maps)"
+          Write-Host "[+] Configured GitHub 24/7 bot-account Cloud Hold: preset=all (12 live VN maps, 3-5 rooms/map)"
           if (-not [string]::IsNullOrWhiteSpace($env:PERM_B64)) {
             try {
               $permJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:PERM_B64.Trim()))
