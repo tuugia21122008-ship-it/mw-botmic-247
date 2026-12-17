@@ -32,7 +32,7 @@ function Get-CfgVar([string]$name, [string]$default = "") {
     return $v
 }
 [Net.ServicePointManager]::Expect100Continue = $false
-[Net.ServicePointManager]::DefaultConnectionLimit = 16
+[Net.ServicePointManager]::DefaultConnectionLimit = 64
 [Net.ServicePointManager]::MaxServicePointIdleTime = 15000
 $IpcHost = "127.0.0.1"
 $IpcPort = 19699
@@ -6838,19 +6838,17 @@ function Invoke-DirectScanMapRooms([string[]]$mapIds) {
 function Get-AutoOpenRoomUins([int]$needCount = 4, [string]$mode = "both", [string[]]$excludeUins = @()) {
     $res = New-Object System.Collections.Generic.List[string]
     if ($needCount -le 0) { return @() }
-    $m = (Remove-Diacritics ([string]$mode).ToLower()).Trim()
-    $mapIds = New-Object System.Collections.Generic.List[string]
-    if ($m -in @("hat","ca hat","karaoke")) {
-        foreach ($x in $script:MapPresetHat) { $mapIds.Add($x.id) }
-    } elseif ($m -in @("chat","tro chuyen","tam su","chill")) {
-        foreach ($x in $script:MapPresetChat) { $mapIds.Add($x.id) }
-    } else {
-        foreach ($x in $script:MapPresetHat)  { $mapIds.Add($x.id) }
-        foreach ($x in $script:MapPresetChat) { $mapIds.Add($x.id) }
-    }
+    $preset = Get-ScanPresetMaps $mode
+    $mapIds = $preset.ids
     try {
-        $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
-        $sr = Invoke-IpcJsonLine $reqJson 10000
+        $sr = $null
+        if ($mapIds.Count -gt 30) {
+            $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
+        }
+        if (-not $sr -or (-not $sr.ok)) {
+            $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
+            $sr = Invoke-IpcJsonLine $reqJson 10000
+        }
         if (-not $sr -or (-not $sr.ok)) {
             $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
         }
@@ -9826,7 +9824,8 @@ $script:MapPresetHat = @(
     @{ id = "43101315283232"; name = "HÁT(Mới)" },
     @{ id = "79307735896623"; name = "Bật Mic Hát" },
     @{ id = "65245988414142"; name = "Hát ( Mới )" },
-    @{ id = "38608769924054"; name = "Hát (new) [2.9]" }
+    @{ id = "38608769924054"; name = "Hát (new) [2.9]" },
+    @{ id = "20775800659889"; name = "Hát Version New" }
 )
 $script:MapPresetChat = @(
     @{ id = "79363677503906"; name = "Làng Chill" },
@@ -9836,7 +9835,8 @@ $script:MapPresetChat = @(
     @{ id = "64829531702860"; name = "Trò Chuyện Bee" },
     @{ id = "48968188770383"; name = "tâm sự:3" },
     @{ id = "69326224032637"; name = "Nói chuyện" },
-    @{ id = "76906829128475"; name = "Trò chuyện New" }
+    @{ id = "76906829128475"; name = "Trò chuyện New" },
+    @{ id = "11576224664946"; name = "Map Trò Chuyện" }
 )
 $script:MapPresetCuoi = @(
     @{ id = "33102335081745"; name = "Đám cưới" },
@@ -9851,8 +9851,65 @@ $script:MapPresetNy = @(
     @{ id = "69111518535659"; name = "map tỏ tình" },
     @{ id = "64211056412236"; name = "Tìm Bồ Yêu" },
     @{ id = "3488832987555";  name = "tìm ny và hẹn hò" },
-    @{ id = "93438310578821"; name = "Tìm Ny :))" }
+    @{ id = "93438310578821"; name = "Tìm Ny :))" },
+    @{ id = "72530123005024"; name = "Tìm Nyyy" },
+    @{ id = "99236513299188"; name = "tìm ny" }
 )
+
+$script:LiveLobbyMapsCache = @{ ts = [datetime]::MinValue; items = @() }
+function Get-LiveLobbyMapIds([int]$maxPages = 6) {
+    $now = Get-Date
+    if ($script:LiveLobbyMapsCache.items.Count -gt 0 -and ($now - $script:LiveLobbyMapsCache.ts).TotalSeconds -lt 45) {
+        return $script:LiveLobbyMapsCache.items
+    }
+    $nowTs = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $selfU = if ($OwnerUin -match '^\d{5,}$') { $OwnerUin } else { "1320892358" }
+    $urls = New-Object System.Collections.Generic.List[string]
+    $uas  = New-Object System.Collections.Generic.List[string]
+    for ($ri = 0; $ri -lt $maxPages; $ri++) {
+        $rid = [guid]::NewGuid().ToString("N")
+        $urls.Add("http://shequ.miniworldgame.com:8080/miniw/map/?act=get_room_new_tab_oversea&uin=$selfU&country=VN&apiid=999&s2t=$nowTs&ver=1.7.15&time=$nowTs&section=VN&requestid=$rid&lang=10&refreshIndex=$ri&json=1")
+        $uas.Add("MiniWorld/1.7.15")
+    }
+    $list = New-Object System.Collections.Generic.List[object]
+    $seen = New-Object System.Collections.Generic.HashSet[string]
+    try {
+        $bodies = [MwFastWeb]::FetchParallel($urls.ToArray(), $uas.ToArray(), 3500)
+        foreach ($raw in $bodies) {
+            if (-not $raw) { continue }
+            try {
+                $resp = $raw | ConvertFrom-Json
+                if ($resp.recent) {
+                    foreach ($m in @($resp.recent)) {
+                        $wid = if ($m -and $m.wid) { [string]$m.wid } else { "" }
+                        if ($wid -match '^\d{8,18}$' -and $seen.Add($wid)) {
+                            $nm = if ($m.name) { ([string]$m.name).Trim() } else { "Map $wid" }
+                            $list.Add(@{ id = $wid; name = $nm })
+                        }
+                    }
+                }
+                if ($resp.modulesetting) {
+                    foreach ($ms in @($resp.modulesetting)) {
+                        if ($ms -and $ms.maps) {
+                            foreach ($m in @($ms.maps)) {
+                                $wid = if ($m -and $m.wid) { [string]$m.wid } else { "" }
+                                if ($wid -match '^\d{8,18}$' -and $seen.Add($wid)) {
+                                    $nm = if ($m.name) { ([string]$m.name).Trim() } else { "Map $wid" }
+                                    $list.Add(@{ id = $wid; name = $nm })
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch {}
+        }
+    } catch {}
+    $arr = $list.ToArray()
+    if ($arr.Count -gt 0) {
+        $script:LiveLobbyMapsCache = @{ ts = $now; items = $arr }
+    }
+    return $arr
+}
 
 function Get-ScanPresetMaps([string]$mode = "both") {
     $m = (Remove-Diacritics ([string]$mode).ToLower()).Trim()
@@ -9860,34 +9917,45 @@ function Get-ScanPresetMaps([string]$mode = "both") {
     $mapNames = @{}
     $seen = New-Object System.Collections.Generic.HashSet[string]
     $addList = {
-        param($arr)
+        param($arr, [int]$cap = 120)
         foreach ($x in $arr) {
+            if ($mapIds.Count -ge $cap) { break }
             if ($seen.Add([string]$x.id)) {
                 $mapIds.Add([string]$x.id)
                 $mapNames[[string]$x.id] = [string]$x.name
             }
         }
     }
-    $lblMode = "Hát + Trò Chuyện + Đám Cưới + Tìm NY"
+    $lobby = @(Get-LiveLobbyMapIds 6)
+    $lblMode = "Sảnh VN + Hát/Chat/Cưới/NY"
     if ($m -match '^\d{10,18}$') {
         $mapIds.Add($m); $mapNames[$m] = "Map $m"; $lblMode = "Map $m"
     } elseif ($m -in @("hat","ca hat","karaoke")) {
         & $addList $script:MapPresetHat
+        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match '\bhat\b|karaoke|ca\s*nhac|bat\s*mic' })
+        & $addList $matched 50
         $lblMode = "Map Hát"
     } elseif ($m -in @("chat","tro chuyen","tam su","chill")) {
         & $addList $script:MapPresetChat
+        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match 'tro\s*chuyen|tam\s*su|noi\s*chuyen|chill|ket\s*ban|giao\s*luu' })
+        & $addList $matched 50
         $lblMode = "Map Trò Chuyện"
     } elseif ($m -in @("cuoi","dam cuoi","damcuoi","ket hon","wedding")) {
         & $addList $script:MapPresetCuoi
+        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match 'dam\s*cuoi|ket\s*hon|wedding|cuoi' })
+        & $addList $matched 50
         $lblMode = "Map Đám Cưới"
     } elseif ($m -in @("ny","tim ny","timny","kiem ny","to tinh","hen ho","dating")) {
         & $addList $script:MapPresetNy
+        $matched = @($lobby | Where-Object { (Remove-Diacritics ([string]$_.name).ToLower()) -match 'tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho|tim\s*bo|nguoi\s*yeu' })
+        & $addList $matched 50
         $lblMode = "Map Tìm NY & Tỏ Tình"
     } else {
-        & $addList $script:MapPresetHat
-        & $addList $script:MapPresetChat
-        & $addList $script:MapPresetCuoi
-        & $addList $script:MapPresetNy
+        & $addList $script:MapPresetHat 110
+        & $addList $script:MapPresetChat 110
+        & $addList $script:MapPresetCuoi 110
+        & $addList $script:MapPresetNy 110
+        & $addList $lobby 110
     }
     return @{ ids = $mapIds; names = $mapNames; label = $lblMode }
 }
@@ -9899,8 +9967,14 @@ function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
     $mapNames = $preset.names
     $lblMode = $preset.label
 
-    $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
-    $sr = Invoke-IpcJsonLine $reqJson 12000
+    $sr = $null
+    if ($mapIds.Count -gt 30) {
+        $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
+    }
+    if (-not $sr -or (-not $sr.ok)) {
+        $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
+        $sr = Invoke-IpcJsonLine $reqJson 12000
+    }
     if (-not $sr -or (-not $sr.ok)) {
         $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
     }
@@ -9910,15 +9984,16 @@ function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
     }
     $rawRooms = @($sr.rooms | Where-Object { $_ -and ([int]$_.players -gt 0 -or $_.is_cloud -eq $true) })
     if ($rawRooms.Count -eq 0) {
-        return @("[PHÒNG ĐANG MỞ - $lblMode] Hiện không thấy phòng nào đang mở.")
+        return @("[PHÒNG ĐANG MỞ - $lblMode ($($mapIds.Count) map)] Hiện không thấy phòng nào đang mở.")
     }
 
     # Loc theo yeu cau (co nguoi P2P / dong / cloud / mo / con cho / ten chu phong / UID)
+    $rawCloudCnt = @($rawRooms | Where-Object { $_.is_cloud -eq $true }).Count
     $filtered = $rawRooms
     $filterTag = ""
     if ($f -match '^(?:dong|dong\s*nguoi|co\s*nguoi|san\s*nguoi|busy)$') {
         $filtered = @($rawRooms | Where-Object { $_.is_cloud -ne $true -and [int]$_.players -gt 0 })
-        $filterTag = " (Phòng thường có người)"
+        $filterTag = " (P2P có người)"
     } elseif ($f -match '^(?:cloud|may\s*chu)$') {
         $filtered = @($rawRooms | Where-Object { $_.is_cloud -eq $true })
         $filterTag = " (Cloud)"
@@ -9942,7 +10017,7 @@ function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
     }
 
     if ($filtered.Count -eq 0) {
-        return @("[PHÒNG ĐANG MỞ - $lblMode$filterTag] Không có phòng nào khớp (tổng quét $($rawRooms.Count) phòng).")
+        return @("[PHÒNG ĐANG MỞ - $lblMode ($($mapIds.Count) map)$filterTag] Không có phòng nào khớp (bỏ qua $rawCloudCnt Cloud).")
     }
 
     $openCnt = @($filtered | Where-Object { $_.locked -ne $true }).Count
@@ -9955,7 +10030,8 @@ function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
     $sorted = @($filtered | Sort-Object @{ Expression = { if ($_.locked -eq $true) { 1 } else { 0 } } }, @{ Expression = { -[int]$_.players } })
 
     $outLines = New-Object System.Collections.Generic.List[string]
-    $outLines.Add("[PHÒNG ĐANG MỞ - $lblMode$filterTag] $($filtered.Count) phòng ($openCnt mở, $lockCnt khóa | $cloudCnt Cloud | $totalPl người):")
+    $skipNote = if ($cloudCnt -eq 0 -and $rawCloudCnt -gt 0) { " | ẩn $rawCloudCnt Cloud" } else { " | $cloudCnt Cloud" }
+    $outLines.Add("[PHÒNG ĐANG MỞ - $lblMode ($($mapIds.Count) map)$filterTag] $($filtered.Count) phòng ($openCnt mở, $lockCnt khóa$skipNote | $totalPl người):")
 
     $maxShow = [Math]::Min($sorted.Count, 12)
     $curLine = ""
@@ -9969,6 +10045,7 @@ function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
         $mx = [int]$r.max_players
         $mid = [string]$r.map_id
         $mShort = if ($mapNames.ContainsKey($mid)) { $mapNames[$mid] } elseif ($r.room_name) { [string]$r.room_name } else { "Map" }
+        if ($mShort.Length -gt 18) { $mShort = $mShort.Substring(0, 18) }
         $tags = @()
         if ($r.is_cloud -eq $true) { $tags += "Cloud" }
         if ($r.locked -eq $true) { $tags += "Khóa" }
@@ -9992,20 +10069,18 @@ function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
 }
 
 function Start-AiConnectFullRoom([string]$mode = "both", [bool]$preferFullOnly = $true, [string]$rosterText = "", [hashtable]$recentMap = $null) {
-    $m = (Remove-Diacritics ([string]$mode).ToLower()).Trim()
-    $mapIds = New-Object System.Collections.Generic.List[string]
-    $mapNames = @{}
-    if ($m -in @("hat","ca hat","karaoke")) {
-        foreach ($x in $script:MapPresetHat) { $mapIds.Add($x.id); $mapNames[$x.id] = $x.name }
-    } elseif ($m -in @("chat","tro chuyen","tam su","chill")) {
-        foreach ($x in $script:MapPresetChat) { $mapIds.Add($x.id); $mapNames[$x.id] = $x.name }
-    } else {
-        foreach ($x in $script:MapPresetHat)  { $mapIds.Add($x.id); $mapNames[$x.id] = $x.name }
-        foreach ($x in $script:MapPresetChat) { $mapIds.Add($x.id); $mapNames[$x.id] = $x.name }
-    }
+    $preset = Get-ScanPresetMaps $mode
+    $mapIds = $preset.ids
+    $mapNames = $preset.names
 
-    $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
-    $sr = Invoke-IpcJsonLine $reqJson 12000
+    $sr = $null
+    if ($mapIds.Count -gt 30) {
+        $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
+    }
+    if (-not $sr -or (-not $sr.ok)) {
+        $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
+        $sr = Invoke-IpcJsonLine $reqJson 12000
+    }
     if (-not $sr -or (-not $sr.ok)) {
         $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
     }
@@ -10024,12 +10099,14 @@ function Start-AiConnectFullRoom([string]$mode = "both", [bool]$preferFullOnly =
         return "Hiện không thấy phòng P2P nào đang có người mở để kết nối (đã bỏ qua phòng Cloud)."
     }
 
-    # Loai tru phong cua chinh minh / phong minh dang dung (neu con phong khac)
+    # Loai tru phong cua chinh minh / phong minh dang dung (khong tu noi lai phong dang dung)
     $candidates = @($allRooms | Where-Object {
         $ou = Normalize-MwUid ([string]$_.owner_uin)
         $ou -ne $selfA -and $ou -ne $selfB -and (-not $curHost -or $ou -ne $curHost)
     })
-    if ($candidates.Count -eq 0) { $candidates = $allRooms }
+    if ($candidates.Count -eq 0) {
+        return "Quét $($mapIds.Count) map hiện chỉ thấy phòng bạn đang ở ($curHost), chưa có phòng P2P khác có người để nối."
+    }
 
     # Sap xep uu tien:
     # 1. Phong FULL SLOT (players >= max_players) len dau
@@ -10065,8 +10142,14 @@ function Invoke-FindBusyRoomAndConnect([string]$mapMode = "both", [string]$conne
     $lblMode = $preset.label
     $cnt = [Math]::Max(1, [Math]::Min(4, $count))
 
-    $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
-    $sr = Invoke-IpcJsonLine $reqJson 12000
+    $sr = $null
+    if ($mapIds.Count -gt 30) {
+        $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
+    }
+    if (-not $sr -or (-not $sr.ok)) {
+        $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
+        $sr = Invoke-IpcJsonLine $reqJson 12000
+    }
     if (-not $sr -or (-not $sr.ok)) {
         $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
     }
@@ -10086,14 +10169,16 @@ function Invoke-FindBusyRoomAndConnect([string]$mapMode = "both", [string]$conne
 
     $withPlayers = @($sr.rooms | Where-Object { $_ -and $_.is_cloud -ne $true -and [int]$_.players -gt 0 -and ([string]$_.owner_uin) -match '^\d{5,12}$' })
     if ($withPlayers.Count -eq 0) {
-        return "Quét $lblMode hiện chưa thấy phòng P2P (thường) nào đang có người chơi để nối (đã bỏ qua phòng Cloud)."
+        return "Quét $lblMode ($($mapIds.Count) map) hiện chưa thấy phòng P2P (thường) nào đang có người chơi để nối (đã bỏ qua phòng Cloud)."
     }
 
     $candidates = @($withPlayers | Where-Object {
         $ou = Normalize-MwUid ([string]$_.owner_uin)
         $ou -ne $selfA -and $ou -ne $selfB -and (-not $curHost -or $ou -ne $curHost)
     })
-    if ($candidates.Count -eq 0) { $candidates = $withPlayers }
+    if ($candidates.Count -eq 0) {
+        return "Quét $lblMode ($($mapIds.Count) map) hiện chỉ thấy phòng bạn đang ở ($curHost), chưa có phòng P2P khác có người để nối."
+    }
 
     # Sap xep: dong nguoi nhat truoc, uu tien phong khong khoa, uu tien P2P on dinh cho noi chat/mic
     $ranked = @($candidates | Sort-Object `
