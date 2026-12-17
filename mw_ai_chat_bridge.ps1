@@ -10055,6 +10055,73 @@ function Get-ScanPresetMaps([string]$mode = "both") {
     return @{ ids = $mapIds; names = $mapNames; label = $lblMode }
 }
 
+$script:MwDiscordChannelsCache = $null
+function Get-MwDiscordChannelId([string]$key = "radar") {
+    if (-not $script:MwDiscordChannelsCache) {
+        $map = @{
+            radar      = "1581008634513592513"
+            voice_chat = "1581009804816556195"
+            watch      = "1581008865762353224"
+            security   = "1581008955319132321"
+        }
+        try {
+            $chPath = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_channels.json" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_channels.json" }
+            if (Test-Path $chPath) {
+                $cj = Get-Content $chPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($cj -and $cj.channels) {
+                    foreach ($p in $cj.channels.PSObject.Properties) {
+                        if ($p.Value -and ([string]$p.Value) -match '^\d{15,22}$') { $map[$p.Name] = [string]$p.Value }
+                    }
+                }
+            }
+        } catch {}
+        $script:MwDiscordChannelsCache = $map
+    }
+    if ($script:MwDiscordChannelsCache.ContainsKey($key)) { return [string]$script:MwDiscordChannelsCache[$key] }
+    return [string]$script:MwDiscordChannelsCache["radar"]
+}
+
+function Send-AiDiscordEmbed([string]$channelKey, [string]$title, [string]$description, [int]$color = 3447003) {
+    try {
+        $tok = Get-DiscordBotToken
+        if (-not $tok) { return $false }
+        $chId = Get-MwDiscordChannelId $channelKey
+        if (-not $chId -or $chId -notmatch '^\d{15,22}$') { return $false }
+        if ($title.Length -gt 240) { $title = $title.Substring(0, 240) }
+        if ($description.Length -gt 3800) { $description = $description.Substring(0, 3800) + "..." }
+        $nodeTag = if ($script:IsGithubRunner) { "GH-24/7" } else { "PC" }
+        $payload = @{
+            embeds = @(
+                @{
+                    title       = $title
+                    description = $description
+                    color       = $color
+                    timestamp   = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+                    footer      = @{ text = "AI Bridge ($nodeTag) | Owner $OwnerUin" }
+                }
+            )
+        } | ConvertTo-Json -Depth 6 -Compress
+        $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+        $req = [Net.HttpWebRequest]::Create("https://discord.com/api/v10/channels/$chId/messages")
+        $req.Method = "POST"
+        $req.UserAgent = "DiscordBot (mw_ai_bridge, 2.0)"
+        $req.ContentType = "application/json; charset=utf-8"
+        $req.Headers.Add("Authorization", "Bot $tok")
+        $req.Timeout = 4000
+        $req.ReadWriteTimeout = 4000
+        $req.KeepAlive = $false
+        $req.ContentLength = $bytes.Length
+        $st = $req.GetRequestStream()
+        try { $st.Write($bytes, 0, $bytes.Length) } finally { $st.Close() }
+        $resp = $req.GetResponse()
+        try { $resp.Close() } catch {}
+        return $true
+    } catch {
+        Write-BridgeLog "[DISCORD-NOTIFY] ERR ch=$channelKey msg=$($_.Exception.Message)"
+        return $false
+    }
+}
+
 function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
     $f = (Remove-Diacritics ([string]$filter).ToLower()).Trim()
     $preset = Get-ScanPresetMaps $mode
@@ -10160,6 +10227,27 @@ function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
     if ($sorted.Count -gt $maxShow -and $outLines.Count -lt 5) {
         $outLines.Add("... và còn $($sorted.Count - $maxShow) phòng khác. Lọc: /AI phong dang mo hat|chat|cloud|con cho|<tên>")
     }
+    try {
+        $dLines = New-Object System.Collections.Generic.List[string]
+        $dLines.Add("Phạm vi: **$lblMode** ($($mapIds.Count) map)$filterTag")
+        $dLines.Add("Tổng: **$($filtered.Count) phòng** ($openCnt mở, $lockCnt khóa$skipNote | **$totalPl người**)")
+        $dLines.Add("")
+        $dMax = [Math]::Min($sorted.Count, 12)
+        for ($di = 0; $di -lt $dMax; $di++) {
+            $dr = $sorted[$di]
+            $dnm = ([string]$dr.owner_name).Trim(); if (-not $dnm) { $dnm = "UID" }
+            $dou = [string]$dr.owner_uin
+            $dpl = [int]$dr.players; $dmx = [int]$dr.max_players
+            $dmid = [string]$dr.map_id
+            $dmShort = if ($mapNames.ContainsKey($dmid)) { $mapNames[$dmid] } elseif ($dr.room_name) { [string]$dr.room_name } else { "Map" }
+            $dTags = @()
+            if ($dr.is_cloud -eq $true) { $dTags += "Cloud" }
+            if ($dr.locked -eq $true) { $dTags += "Khóa" }
+            $dTags += $dmShort
+            $dLines.Add("$($di+1). **$dnm** (``$dou``) — **$dpl/$dmx** [$($dTags -join ', ')]")
+        }
+        $null = Send-AiDiscordEmbed "radar" "Quét phòng đang mở — $lblMode" ($dLines -join "`n") 3447003
+    } catch {}
     return @($outLines)
 }
 
@@ -10227,7 +10315,9 @@ function Start-AiConnectFullRoom([string]$mode = "both", [bool]$preferFullOnly =
     $roomTag = "phòng $pName($pUid) [$fullTag,$mShort$cloudTag]"
 
     $null = Write-BridgeLog "[CONNECT-FULL] picked=$pUid ($pName) $fullTag cloud=$($pick.is_cloud) map=$mShort from=$($candidates.Count) rooms"
-    return (Start-AiBotmic $pUid "" $true $rosterText $recentMap $true $roomTag)
+    $resFull = Start-AiBotmic $pUid "" $true $rosterText $recentMap $true $roomTag
+    $null = Send-AiDiscordEmbed "voice_chat" "Quét phòng FULL & tự nối" ("Phòng hiện tại: ``$curHost```nĐã chọn: **$pName** (``$pUid``) [$fullTag | $mShort]`nKết quả: $resFull") 3066993
+    return $resFull
 }
 
 function Invoke-FindBusyRoomAndConnect([string]$mapMode = "both", [string]$connectKind = "chat", [int]$count = 1, [string]$rosterText = "", [hashtable]$recentMap = $null) {
@@ -10304,29 +10394,40 @@ function Invoke-FindBusyRoomAndConnect([string]$mapMode = "both", [string]$conne
     $pickedSummary = ($pickedLabels -join ", ")
     $null = Write-BridgeLog "[FIND-CONNECT] mode=$mapMode kind=$connectKind cnt=$cnt picked=$pickedSummary"
 
+    $finalMsg = ""
+    $kindTitle = switch ($connectKind) {
+        "chat"       { "Nối Chat" }
+        "mic"        { "Nối Mic 2 chiều" }
+        "mic_listen" { "Nghe Mic 1 chiều" }
+        "mic_speak"  { "Phát Loa Tổng" }
+        default      { "Nối Chat + Mic" }
+    }
     switch ($connectKind) {
         "chat" {
             $res = Start-AiChatBridge $uidArg "" $rosterText $recentMap $false
-            return "Đã quét phòng đông ($pickedSummary) -> $res"
+            $finalMsg = "Đã quét phòng đông ($pickedSummary) -> $res"
         }
         "mic" {
             $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $false
-            return "Đã quét phòng đông ($pickedSummary) -> $res"
+            $finalMsg = "Đã quét phòng đông ($pickedSummary) -> $res"
         }
         "mic_listen" {
             $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $true $false
-            return "Đã quét phòng đông ($pickedSummary) -> $res"
+            $finalMsg = "Đã quét phòng đông ($pickedSummary) -> $res"
         }
         "mic_speak" {
             $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $true
-            return "Đã quét phòng đông ($pickedSummary) -> $res"
+            $finalMsg = "Đã quét phòng đông ($pickedSummary) -> $res"
         }
         default {
             $rChat = Start-AiChatBridge $uidArg "" $rosterText $recentMap $false
             $rMic  = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $false
-            return "Đã quét phòng đông ($pickedSummary) -> Chat: $rChat | Mic: $rMic"
+            $finalMsg = "Đã quét phòng đông ($pickedSummary) -> Chat: $rChat | Mic: $rMic"
         }
     }
+    $discDesc = "Chế độ: **$kindTitle** | Phạm vi: **$lblMode** ($($mapIds.Count) map)`nPhòng đang đứng: ``$curHost```nPhòng đã nối: **$pickedSummary**`nKết quả: $finalMsg"
+    $null = Send-AiDiscordEmbed "voice_chat" "Quét phòng & $kindTitle" $discDesc 3066993
+    return $finalMsg
 }
 
 function Answer-ProfileFieldQuestion([string]$uid, [string]$aspect) {
