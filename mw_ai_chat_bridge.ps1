@@ -148,7 +148,7 @@ LUÔN trả về DUY NHẤT 1 đối tượng JSON hợp lệ (không markdown, 
 === DANH SÁCH ACTION HỢP LỆ ===
 [VỆ SĨ AI & CHỐNG CHUYỂN MAP]: "guard_on" (arg="mute"|"kick"|"both"), "guard_off", "guard_status", "anti_map_on", "anti_map_off", "anti_map_status".
 [MENU VN FULL]: "void", "lock", "unlock", "dog", "morph" (arg=gà/cừu/bò/lợn/sói/cáo/mèo/gấu trúc/chó/dã nhân/khủng long hoặc "reset"), "despawn", "lose", "cage", "rainbow", "autokill_add", "autokill_del".
-[MW_BOT_CPP]: "web_search" (arg=từ khóa tra mạng trực tiếp), "check_ig" (arg=username hoặc link bài viết/reel Instagram), "check_discord" (arg=Discord ID 17-20 số, username, link users hoặc link mời discord.gg), "check_tiktok" (arg=username, ID hoặc link profile/video TikTok), "soi_all" (arg=tên hoặc UID người chơi để soi tổng hợp Mini World + acc trùng + IG/Discord/TikTok cùng lúc), "analyze_social" (arg="ig"|"discord"|"tiktok", arg2=handle/ID để tra dữ liệu thật rồi AI đánh giá acc), "check_uid", "check_alts", "autokick_add", "autokick_del", "autokick_list", "mute_mic", "unmute_mic", "miclock", "micunlock", "micwho", "botmic_de" (arg=UID_phong_hoac_ten_hoac_"here", arg2=UID_de_tuy_chon), "botmic_stop", "botchat_de" (arg=UID_phong_hoac_ten_hoac_"here", arg2=UID_de_tuy_chon), "botchat_stop", "chatma" (arg=chuoi_tham_so_chatma — gửi chat P2P không 1001 y hệt ?chatma Discord), "chat_bridge_start" (arg=UID_phong_hoac_"map toi" — nối chat 2 chiều từ phòng hiện tại tới phòng/map kia để 2 bên chat nhau), "chat_bridge_stop" (tắt nối chat 2 chiều), "chat_bridge_status" (xem trạng thái nối chat 2 chiều), "mic_bridge_start" (arg=UID_phong_hoac_"map toi" — nối mic/thoại 2 chiều giữa 2 phòng có chống vọng), "mic_bridge_stop" (tắt nối mic 2 chiều), "mic_bridge_status" (xem trạng thái nối mic 2 chiều), "mic_chat_bridge_start" (arg=UID_phong — nối cả mic 2 chiều lẫn chat 2 chiều cùng lúc), "connect_full_room" (arg="both"|"hat"|"chat" — tự tìm phòng đông nhất/full slot rồi bật cả botmic đè + bot đọc chat cùng lúc), "mute_chat", "unmute_chat", "fake_chat" (target=UID, arg=nội dung, arg2=tên), "stop_cloud", "start_cloud", "scan_rooms", "leave_room", "chat_stats".
+[MW_BOT_CPP]: "web_search" (arg=từ khóa tra mạng trực tiếp), "check_ig" (arg=username hoặc link bài viết/reel Instagram), "check_discord" (arg=Discord ID 17-20 số, username, link users hoặc link mời discord.gg), "check_tiktok" (arg=username, ID hoặc link profile/video TikTok), "soi_all" (arg=tên hoặc UID người chơi để soi tổng hợp Mini World + acc trùng + IG/Discord/TikTok cùng lúc), "analyze_social" (arg="ig"|"discord"|"tiktok", arg2=handle/ID để tra dữ liệu thật rồi AI đánh giá acc), "check_uid", "check_alts", "autokick_add", "autokick_del", "autokick_list", "mute_mic", "unmute_mic", "miclock", "micunlock", "micwho", "botmic_de" (arg=UID_phong_hoac_ten_hoac_"here", arg2=UID_de_tuy_chon), "botmic_stop", "botchat_de" (arg=UID_phong_hoac_ten_hoac_"here", arg2=UID_de_tuy_chon), "botchat_stop", "chatma" (arg=chuoi_tham_so_chatma — gửi chat P2P không 1001 y hệt ?chatma Discord), "chat_bridge_start" (arg=UID_phong_hoac_"map toi" — nối chat 2 chiều từ phòng hiện tại tới phòng/map kia để 2 bên chat nhau), "chat_bridge_stop" (tắt nối chat 2 chiều), "chat_bridge_status" (xem trạng thái nối chat 2 chiều), "mic_bridge_start" (arg=UID_phong_hoac_"map toi" — nối mic/thoại 2 chiều giữa 2 phòng có chống vọng), "mic_bridge_stop" (tắt nối mic 2 chiều), "mic_bridge_status" (xem trạng thái nối mic 2 chiều), "mic_chat_bridge_start" (arg=UID_phong — nối cả mic 2 chiều lẫn chat 2 chiều cùng lúc), "connect_full_room" (arg="both"|"hat"|"chat" — tự tìm phòng đông nhất/full slot rồi bật cả botmic đè + bot đọc chat cùng lúc), "find_connect_busy" (arg="mapMode|connectKind|count", mapMode=both|hat|chat|cuoi|timny, connectKind=chat|mic|both|mic_listen|mic_speak, count=1..4 — quét phòng có người/đông người nhất rồi tự nối chat/mic/cả 2 ngay), "mute_chat", "unmute_chat", "fake_chat" (target=UID, arg=nội dung, arg2=tên), "stop_cloud", "start_cloud", "scan_rooms", "leave_room", "chat_stats".
 [QUẢN TRỊ & PHÒNG]: "kick" (arg="ban" nếu cấm), "clearbag", "kill", "set_hp" (arg=số máu), "heal", "hurt", "tp_here", "tp_to", "tp_home", "rename", "run_speed", "jump_power", "launch", "jump", "fly" (arg="on"|"off"), "freeze" (arg="on"|"off"), "god" (arg="on"|"off"), "shake", "vibrate", "buff", "clearbuff", "skin", "scale", "team", "food", "act", "effect", "time" (arg=0-23: tối=22, sáng=8, trưa=12), "weather" (arg="rain"|"snow"|"clear"), "spawn_mob" (target=UID_hoặc_0, arg=ID: quái=3101, gà=3400, cừu=3401, bò=3402, lợn=3403, sói/cáo=3404, mèo=3405, gấu=3406, chó=3407, khủng long/rồng=3410, arg2=SỐ_LƯỢNG 1..200), "spawn_item" (arg=ID, arg2=SỐ_LƯỢNG 1..256), "place_block", "break_block", "players", "say", "help", "chat".
 [NHẠC YOUME]: "music_play" (arg=tên bài hát hoặc link YouTube/TikTok/MP3, arg2=âm lượng 0-100 mặc định 80), "music_stop", "music_pause", "music_resume", "music_vol" (arg=0-100), "music_status", "music_list".
 [KẾT BẠN]: "ketban" (target=tên/UID/others — ép kết bạn 2 chiều và tự duyệt).
@@ -9574,44 +9574,74 @@ function Drain-AiBotchatToClient {
 
 $script:MapPresetHat = @(
     @{ id = "30199235629094"; name = "HÁT (1.012)" },
-    @{ id = "65245988414142"; name = "Hát ( Mới )" },
     @{ id = "43101315283232"; name = "HÁT(Mới)" },
-    @{ id = "38608769924054"; name = "Hát (new) [2.9]" },
-    @{ id = "36521411564844"; name = "Hát Mới" },
-    @{ id = "93841824859991"; name = "Hát VerNew" },
-    @{ id = "79307735896623"; name = "Bật Mic Hát" }
+    @{ id = "79307735896623"; name = "Bật Mic Hát" },
+    @{ id = "65245988414142"; name = "Hát ( Mới )" },
+    @{ id = "38608769924054"; name = "Hát (new) [2.9]" }
 )
 $script:MapPresetChat = @(
-    @{ id = "58348330491883"; name = "map tỏ tình 2" },
-    @{ id = "76906829128475"; name = "Trò chuyện New" },
     @{ id = "47164269242887"; name = "Map tìm ny" },
+    @{ id = "58348330491883"; name = "map tỏ tình 2" },
     @{ id = "79363677503906"; name = "Làng Chill" },
-    @{ id = "2750024525865";  name = "Trò Chuyện New (cũ)" },
-    @{ id = "28979242605730"; name = "Trò Chuyện" },
-    @{ id = "65516503420009"; name = "Trò Chuyện 3" }
+    @{ id = "65516503420009"; name = "Trò Chuyện 3" },
+    @{ id = "76906829128475"; name = "Trò chuyện New" }
+)
+$script:MapPresetCuoi = @(
+    @{ id = "33102335081745"; name = "Đám cưới" },
+    @{ id = "94945746821099"; name = "map đám cưới" },
+    @{ id = "97866139227932"; name = "Đám cưới (2)" }
+)
+$script:MapPresetNy = @(
+    @{ id = "47164269242887"; name = "Map tìm ny" },
+    @{ id = "58348330491883"; name = "map tỏ tình 2" },
+    @{ id = "42985237382659"; name = "Tìm Ny (new)" },
+    @{ id = "29035155168722"; name = "kiếm ny" }
 )
 
-function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
+function Get-ScanPresetMaps([string]$mode = "both") {
     $m = (Remove-Diacritics ([string]$mode).ToLower()).Trim()
-    $f = (Remove-Diacritics ([string]$filter).ToLower()).Trim()
     $mapIds = New-Object System.Collections.Generic.List[string]
     $mapNames = @{}
-    $lblMode = "Hát + Trò Chuyện"
-
+    $seen = New-Object System.Collections.Generic.HashSet[string]
+    $addList = {
+        param($arr)
+        foreach ($x in $arr) {
+            if ($seen.Add([string]$x.id)) {
+                $mapIds.Add([string]$x.id)
+                $mapNames[[string]$x.id] = [string]$x.name
+            }
+        }
+    }
+    $lblMode = "Hát + Trò Chuyện + Đám Cưới + Tìm NY"
     if ($m -match '^\d{10,18}$') {
-        $mapIds.Add($m)
-        $mapNames[$m] = "Map $m"
-        $lblMode = "Map $m"
+        $mapIds.Add($m); $mapNames[$m] = "Map $m"; $lblMode = "Map $m"
     } elseif ($m -in @("hat","ca hat","karaoke")) {
-        foreach ($x in $script:MapPresetHat) { $mapIds.Add($x.id); $mapNames[$x.id] = $x.name }
+        & $addList $script:MapPresetHat
         $lblMode = "Map Hát"
     } elseif ($m -in @("chat","tro chuyen","tam su","chill")) {
-        foreach ($x in $script:MapPresetChat) { $mapIds.Add($x.id); $mapNames[$x.id] = $x.name }
+        & $addList $script:MapPresetChat
         $lblMode = "Map Trò Chuyện"
+    } elseif ($m -in @("cuoi","dam cuoi","damcuoi","ket hon","wedding")) {
+        & $addList $script:MapPresetCuoi
+        $lblMode = "Map Đám Cưới"
+    } elseif ($m -in @("ny","tim ny","timny","kiem ny","to tinh","hen ho","dating")) {
+        & $addList $script:MapPresetNy
+        $lblMode = "Map Tìm NY & Tỏ Tình"
     } else {
-        foreach ($x in $script:MapPresetHat)  { $mapIds.Add($x.id); $mapNames[$x.id] = $x.name }
-        foreach ($x in $script:MapPresetChat) { $mapIds.Add($x.id); $mapNames[$x.id] = $x.name }
+        & $addList $script:MapPresetHat
+        & $addList $script:MapPresetChat
+        & $addList $script:MapPresetCuoi
+        & $addList $script:MapPresetNy
     }
+    return @{ ids = $mapIds; names = $mapNames; label = $lblMode }
+}
+
+function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
+    $f = (Remove-Diacritics ([string]$filter).ToLower()).Trim()
+    $preset = Get-ScanPresetMaps $mode
+    $mapIds = $preset.ids
+    $mapNames = $preset.names
+    $lblMode = $preset.label
 
     $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
     $sr = Invoke-IpcJsonLine $reqJson 12000
@@ -9627,10 +9657,13 @@ function Invoke-ScanOpenRooms([string]$mode = "both", [string]$filter = "") {
         return @("[PHÒNG ĐANG MỞ - $lblMode] Hiện không thấy phòng nào đang mở.")
     }
 
-    # Loc theo yeu cau (cloud / mo / con cho / ten chu phong / UID)
+    # Loc theo yeu cau (co nguoi / dong / cloud / mo / con cho / ten chu phong / UID)
     $filtered = $rawRooms
     $filterTag = ""
-    if ($f -match '^(?:cloud|may\s*chu)$') {
+    if ($f -match '^(?:dong|dong\s*nguoi|co\s*nguoi|san\s*nguoi|busy)$') {
+        $filtered = @($rawRooms | Where-Object { [int]$_.players -gt 0 })
+        $filterTag = " (Có người / Đông)"
+    } elseif ($f -match '^(?:cloud|may\s*chu)$') {
         $filtered = @($rawRooms | Where-Object { $_.is_cloud -eq $true })
         $filterTag = " (Cloud)"
     } elseif ($f -match '^(?:mo|khong\s*khoa|ko\s*khoa|open)$') {
@@ -9767,6 +9800,97 @@ function Start-AiConnectFullRoom([string]$mode = "both", [bool]$preferFullOnly =
 
     $null = Write-BridgeLog "[CONNECT-FULL] picked=$pUid ($pName) $fullTag cloud=$($pick.is_cloud) map=$mShort from=$($candidates.Count) rooms"
     return (Start-AiBotmic $pUid "" $true $rosterText $recentMap $true $roomTag)
+}
+
+function Invoke-FindBusyRoomAndConnect([string]$mapMode = "both", [string]$connectKind = "chat", [int]$count = 1, [string]$rosterText = "", [hashtable]$recentMap = $null) {
+    $preset = Get-ScanPresetMaps $mapMode
+    $mapIds = $preset.ids
+    $mapNames = $preset.names
+    $lblMode = $preset.label
+    $cnt = [Math]::Max(1, [Math]::Min(4, $count))
+
+    $reqJson = (@{ cmd = "scan_map_rooms"; map_ids = @($mapIds) } | ConvertTo-Json -Depth 4 -Compress) + "`n"
+    $sr = Invoke-IpcJsonLine $reqJson 12000
+    if (-not $sr -or (-not $sr.ok)) {
+        $sr = Invoke-DirectScanMapRooms ($mapIds.ToArray())
+    }
+    if (-not $sr -or (-not $sr.ok)) {
+        $err = if ($sr -and $sr.error) { [string]$sr.error } else { "RoomService chưa sẵn sàng" }
+        return "Không quét được phòng đông lúc này ($err)."
+    }
+
+    $selfA = Normalize-MwUid $OwnerUin
+    $selfB = Normalize-MwUid $script:LocalClientUin
+    $curHost = ""
+    if ($script:HeadlessAiActive -and [MwHeadlessAiFollower]::IsAlive()) {
+        $curHost = Normalize-MwUid ([MwHeadlessAiFollower]::GetOwner())
+    } else {
+        try { $live = Get-LocalLiveVoiceInfo; $curHost = Normalize-MwUid $live.hostUin } catch {}
+    }
+
+    $withPlayers = @($sr.rooms | Where-Object { $_ -and [int]$_.players -gt 0 -and ([string]$_.owner_uin) -match '^\d{5,12}$' })
+    if ($withPlayers.Count -eq 0) {
+        return "Quét $lblMode hiện chưa thấy phòng nào có sẵn người chơi."
+    }
+
+    $candidates = @($withPlayers | Where-Object {
+        $ou = Normalize-MwUid ([string]$_.owner_uin)
+        $ou -ne $selfA -and $ou -ne $selfB -and (-not $curHost -or $ou -ne $curHost)
+    })
+    if ($candidates.Count -eq 0) { $candidates = $withPlayers }
+
+    # Sap xep: dong nguoi nhat truoc, uu tien phong khong khoa, uu tien P2P on dinh cho noi chat/mic
+    $ranked = @($candidates | Sort-Object `
+        @{ Expression = { -[int]$_.players } }, `
+        @{ Expression = { if ($_.locked -eq $true) { 1 } else { 0 } } }, `
+        @{ Expression = { if ($_.is_cloud -eq $true) { 1 } else { 0 } } }
+    )
+
+    $pickedUins = New-Object System.Collections.Generic.List[string]
+    $pickedLabels = New-Object System.Collections.Generic.List[string]
+    $seenU = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($rm in $ranked) {
+        $u = Normalize-MwUid ([string]$rm.owner_uin)
+        if (-not $u -or (-not $seenU.Add($u))) { continue }
+        $nm = ([string]$rm.owner_name).Trim(); if (-not $nm) { $nm = "UID" }
+        if ($nm.Length -gt 12) { $nm = $nm.Substring(0, 12) }
+        $mid = [string]$rm.map_id
+        $ms = if ($mapNames.ContainsKey($mid)) { $mapNames[$mid] } elseif ($rm.room_name) { [string]$rm.room_name } else { "Map" }
+        $pickedUins.Add($u)
+        $pickedLabels.Add("$nm($u) $($rm.players)/$($rm.max_players)[$ms]")
+        if ($pickedUins.Count -ge $cnt) { break }
+    }
+    if ($pickedUins.Count -eq 0) {
+        return "Không lọc được phòng hợp lệ để nối trong $lblMode."
+    }
+
+    $uidArg = ($pickedUins -join " ")
+    $pickedSummary = ($pickedLabels -join ", ")
+    $null = Write-BridgeLog "[FIND-CONNECT] mode=$mapMode kind=$connectKind cnt=$cnt picked=$pickedSummary"
+
+    switch ($connectKind) {
+        "chat" {
+            $res = Start-AiChatBridge $uidArg "" $rosterText $recentMap $false
+            return "Đã quét phòng đông ($pickedSummary) -> $res"
+        }
+        "mic" {
+            $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $false
+            return "Đã quét phòng đông ($pickedSummary) -> $res"
+        }
+        "mic_listen" {
+            $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $true $false
+            return "Đã quét phòng đông ($pickedSummary) -> $res"
+        }
+        "mic_speak" {
+            $res = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $true
+            return "Đã quét phòng đông ($pickedSummary) -> $res"
+        }
+        default {
+            $rChat = Start-AiChatBridge $uidArg "" $rosterText $recentMap $false
+            $rMic  = Start-AiMicBridge $uidArg "" $rosterText $recentMap $false $false $false
+            return "Đã quét phòng đông ($pickedSummary) -> Chat: $rChat | Mic: $rMic"
+        }
+    }
 }
 
 function Answer-ProfileFieldQuestion([string]$uid, [string]$aspect) {
@@ -13230,6 +13354,35 @@ while ($true) {
                     $plan = @{ action = "chat_bridge_start"; target = "0"; arg = $cbRaw; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:tat|dung|stop|ngat|ngung|huy)\s*(?:ket\s*noi|noi\s*phong|theo\s*doi\s*phong|noi\s*(?:ca\s*2|ca\s*hai|full)|ca\s*2|ca\s*hai|full|ca\s*mic\s*(?:ca|va|voi|\+)\s*chat|ca\s*chat\s*(?:ca|va|voi|\+)\s*mic|mic\s*(?:va|voi|\+|ca)\s*chat|chat\s*(?:va|voi|\+|ca)\s*mic)$') {
                     $plan = @{ action = "botmic_stop"; target = "0"; arg = "both"; arg2 = ""; reply = "" }
+                } elseif ($qNorm -match '(?:quet\s*phong|tim\s*phong|san\s*phong|loc\s*phong).*(?:noi\s*chat|noichat|noi\s*mic|noimic|noi\s*(?:ca\s*2|ca\s*hai|full)|nghe\s*1\s*chieu|chi\s*nghe|loa\s*tong|noi\s*1\s*chieu|noi\s*thoai)' -or $qNorm -match '^(?:noi\s*(?:chat|mic|ca\s*2|ca\s*hai|full)|noichat|noimic)\s+(?:phong\s*)?(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random)\b') {
+                    $fcMap = "both"
+                    if ($qNorm -match '\b(dam\s*cuoi|cuoi|ket\s*hon)\b') { $fcMap = "cuoi" }
+                    elseif ($qNorm -match '\b(tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho)\b') { $fcMap = "timny" }
+                    elseif ($qNorm -match '\b(hat|karaoke)\b') { $fcMap = "hat" }
+                    elseif ($qNorm -match '\b(tro\s*chuyen|tam\s*su|chill)\b') { $fcMap = "chat" }
+                    elseif ($qNorm -match '\b(\d{10,18})\b') { $fcMap = $Matches[1] }
+                    $fcKind = "both"
+                    if ($qNorm -match '(?:noi\s*(?:ca\s*2|ca\s*hai|full)|mic\s*(?:va|voi|\+|&)\s*chat|chat\s*(?:va|voi|\+|&)\s*mic)') { $fcKind = "both" }
+                    elseif ($qNorm -match '(?:nghe\s*1\s*chieu|chi\s*nghe)') { $fcKind = "mic_listen" }
+                    elseif ($qNorm -match '(?:loa\s*tong|noi\s*1\s*chieu)') { $fcKind = "mic_speak" }
+                    elseif ($qNorm -match '(?:noi\s*chat|noichat)') { $fcKind = "chat" }
+                    elseif ($qNorm -match '(?:noi\s*mic|noimic|noi\s*thoai)') { $fcKind = "mic" }
+                    $fcCnt = 1
+                    if ($qNorm -match '\b([2-4])\s*(?:phong|map)\b' -or $qNorm -match '(?:chat|mic|full|tong|chieu)\s+([2-4])\b') { $fcCnt = [int]$Matches[1] }
+                    $plan = @{ action = "find_connect_busy"; target = "0"; arg = "$fcMap|$fcKind|$fcCnt"; arg2 = ""; reply = "" }
+                } elseif ($qNorm -match '^(?:quet\s*phong|tim\s*phong|san\s*phong|xem\s*phong(?:\s*dong|\s*co\s*nguoi|\s*dang\s*mo)?|phong\s*(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|dang\s*mo))(?:\s+(.+))?$') {
+                    $scMap = "both"
+                    if ($qNorm -match '\b(dam\s*cuoi|cuoi|ket\s*hon)\b') { $scMap = "cuoi" }
+                    elseif ($qNorm -match '\b(tim\s*ny|kiem\s*ny|to\s*tinh|hen\s*ho)\b') { $scMap = "timny" }
+                    elseif ($qNorm -match '\b(hat|karaoke)\b') { $scMap = "hat" }
+                    elseif ($qNorm -match '\b(tro\s*chuyen|tam\s*su|chill|chat)\b') { $scMap = "chat" }
+                    elseif ($qNorm -match '\b(\d{10,18})\b') { $scMap = $Matches[1] }
+                    $scFilter = "dong"
+                    if ($qNorm -match '\b(cloud|may\s*chu)\b') { $scFilter = "cloud" }
+                    elseif ($qNorm -match '\b(con\s*cho|chua\s*day|slot|vao\s*duoc)\b') { $scFilter = "con cho" }
+                    elseif ($qNorm -match '\b(khoa|co\s*mk)\b') { $scFilter = "khoa" }
+                    elseif ($qNorm -match '\b(tat\s*ca|all)\b') { $scFilter = "" }
+                    $plan = @{ action = "scan_rooms"; target = "0"; arg = $scMap; arg2 = $scFilter; reply = "" }
                 } elseif ($qNorm -match '(?:ket\s*noi|noi|vao|nghe|bat|\??botmic(?:\s*de)?|\??bot\s*mic(?:\s*de)?|\??botchat(?:\s*de)?|doc\s*chat|xem\s*chat).*(?:phong\s*(?:hat\s*|tro\s*chuyen\s*|chat\s*)?(?:dong(?:\s*nhat)?|full(?:\s*slot)?|day(?:\s*slot|\s*nguoi)?)|(?:dong(?:\s*nhat)?|full(?:\s*slot)?|day(?:\s*slot|\s*nguoi)?))[\s''".,!?]*$' -or $qNorm -match '^(?:phong\s*)?(?:dong(?:\s*nhat)?|full\s*slot|day\s*slot|phong\s*full)(?:\s+(?:hat|tro\s*chuyen|chat))?[\s''".,!?]*$') {
                     $cfMode = "both"
                     if ($qNorm -match '\b(hat|karaoke)\b') { $cfMode = "hat" }
@@ -14010,6 +14163,14 @@ while ($true) {
                         $cfMsg = Start-AiConnectFullRoom $cfM $true $roster $RecentPlayers
                         $replyLines = @($cfMsg)
                         Write-BridgeLog "[AI-CONNECT-FULL] mode=$cfM -> $cfMsg"
+                    } elseif ($act -eq "find_connect_busy") {
+                        $fcParts = @(([string]$plan.arg) -split '\|')
+                        $fcM = if ($fcParts.Count -ge 1 -and $fcParts[0]) { $fcParts[0] } else { "both" }
+                        $fcK = if ($fcParts.Count -ge 2 -and $fcParts[1]) { $fcParts[1] } else { "chat" }
+                        $fcN = if ($fcParts.Count -ge 3 -and $fcParts[2] -match '^\d+$') { [int]$fcParts[2] } else { 1 }
+                        $fcMsg = Invoke-FindBusyRoomAndConnect $fcM $fcK $fcN $roster $RecentPlayers
+                        $replyLines = @($fcMsg)
+                        Write-BridgeLog "[AI-FIND-CONNECT] mode=$fcM kind=$fcK cnt=$fcN -> $fcMsg"
                     } elseif ($act -eq "botmic_stop") {
                         $qStopNorm = (Remove-Diacritics ([string]$q).ToLower()).Trim()
                         $isStopAll = ($plan.arg -eq "both") -or ($qStopNorm -match '^(?:tat|ngat|dung|off|stop)(?:\s+(?:all|het|toan\s*bo|tat\s*ca|mic|nhac|chat|noi))?$')
@@ -14685,7 +14846,7 @@ while ($true) {
                     }
                 }
                 # Bo goi LLM thu 2 (Invoke-DynamicActionQuip ton them 1.4-2s moi lenh) de lenh fast-path phan hoi tuc thi (<150ms)
-                $dataOnlyActs = @("web_search","check_ig","check_discord","check_tiktok","soi_all","analyze_social","check_uid","botmic_de","botmic_stop","botmic_vol","botchat_de","botchat_stop","chatma","chat_bridge_start","chat_bridge_stop","chat_bridge_status","mic_bridge_start","mic_bridge_stop","mic_bridge_status","mic_chat_bridge_start","mic_listen_only","mic_listen_private","mic_speak_only","connect_full_room","role_guide","role_list","role_check","role_set","role_del","role_clear","check_alts","micwho","players","chat_stats","guard_status","anti_map_status","autokick_list","scan_rooms","fake_chat","rainbow","say","help","chat","music_play","music_stop","music_pause","music_resume","music_vol","music_eq","music_status","music_list")
+                $dataOnlyActs = @("web_search","check_ig","check_discord","check_tiktok","soi_all","analyze_social","check_uid","botmic_de","botmic_stop","botmic_vol","botchat_de","botchat_stop","chatma","chat_bridge_start","chat_bridge_stop","chat_bridge_status","mic_bridge_start","mic_bridge_stop","mic_bridge_status","mic_chat_bridge_start","mic_listen_only","mic_listen_private","mic_speak_only","connect_full_room","find_connect_busy","role_guide","role_list","role_check","role_set","role_del","role_clear","check_alts","micwho","players","chat_stats","guard_status","anti_map_status","autokick_list","scan_rooms","fake_chat","rainbow","say","help","chat","music_play","music_stop","music_pause","music_resume","music_vol","music_eq","music_status","music_list")
                 $replyNorm0 = if ($replyLines.Count -ge 1) { Remove-Diacritics ([string]$replyLines[0]) } else { "" }
                 if ($false -and $isFastPlan -and (-not $execFailed) -and (Test-IsOwnerUin $uin) -and ($dataOnlyActs -notcontains $act) -and $replyLines.Count -eq 1 -and $replyNorm0 -notmatch '^(?:Khong|Chua|Thuc hien chua|Lenh khong|Dang o che do)') {
                     if ($null -eq $recentChatText) { $recentChatText = Get-RecentRoomChat }
