@@ -146,7 +146,7 @@ LUÔN trả về DUY NHẤT 1 đối tượng JSON hợp lệ (không markdown, 
 8. CHUỖI LỆNH LIÊN HOÀN (MULTI-ACTION): Khi chủ nhân ra nhiều lệnh trong 1 câu, đặt "action" là bước đầu tiên và liệt kê đủ các bước (tối đa 6 bước) vào mảng "actions": [{"action":"...","target":"...","arg":"...","arg2":"..."}, ...]. Nếu chỉ có 1 lệnh hoặc "chat" thì để "actions":[].
 
 === DANH SÁCH ACTION HỢP LỆ ===
-[VỆ SĨ AI & CHỐNG CHUYỂN MAP]: "guard_on" (arg="mute"|"kick"|"both"), "guard_off", "guard_status", "anti_map_on", "anti_map_off", "anti_map_status".
+[VỆ SĨ AI & CHỐNG CHUYỂN MAP]: "guard_on" (arg="mute"|"kick"|"both"), "guard_off", "guard_status", "anti_map_on", "anti_map_off", "anti_map_status", "antimic_on", "antimic_off", "antimic_status".
 [MENU VN FULL]: "void", "lock", "unlock", "dog", "morph" (arg=gà/cừu/bò/lợn/sói/cáo/mèo/gấu trúc/chó/dã nhân/khủng long hoặc "reset"), "despawn", "lose", "cage", "rainbow", "autokill_add", "autokill_del".
 [MW_BOT_CPP]: "web_search" (arg=từ khóa tra mạng trực tiếp), "check_ig" (arg=username hoặc link bài viết/reel Instagram), "check_discord" (arg=Discord ID 17-20 số, username, link users hoặc link mời discord.gg), "check_tiktok" (arg=username, ID hoặc link profile/video TikTok), "soi_all" (arg=tên hoặc UID người chơi để soi tổng hợp Mini World + acc trùng + IG/Discord/TikTok cùng lúc), "analyze_social" (arg="ig"|"discord"|"tiktok", arg2=handle/ID để tra dữ liệu thật rồi AI đánh giá acc), "check_uid", "check_alts", "autokick_add", "autokick_del", "autokick_list", "mute_mic", "unmute_mic", "miclock", "micunlock", "micwho", "botmic_de" (arg=UID_phong_hoac_ten_hoac_"here", arg2=UID_de_tuy_chon), "botmic_stop", "botchat_de" (arg=UID_phong_hoac_ten_hoac_"here", arg2=UID_de_tuy_chon), "botchat_stop", "chatma" (arg=chuoi_tham_so_chatma — gửi chat P2P không 1001 y hệt ?chatma Discord), "chat_bridge_start" (arg=UID_phong_hoac_"map toi" — nối chat 2 chiều từ phòng hiện tại tới phòng/map kia để 2 bên chat nhau), "chat_bridge_stop" (tắt nối chat 2 chiều), "chat_bridge_status" (xem trạng thái nối chat 2 chiều), "mic_bridge_start" (arg=UID_phong_hoac_"map toi" — nối mic/thoại 2 chiều giữa 2 phòng có chống vọng), "mic_bridge_stop" (tắt nối mic 2 chiều), "mic_bridge_status" (xem trạng thái nối mic 2 chiều), "mic_chat_bridge_start" (arg=UID_phong — nối cả mic 2 chiều lẫn chat 2 chiều cùng lúc), "connect_full_room" (arg="both"|"hat"|"chat" — tự tìm phòng đông nhất/full slot rồi bật cả botmic đè + bot đọc chat cùng lúc), "find_connect_busy" (arg="mapMode|connectKind|count", mapMode=both|hat|chat|cuoi|timny, connectKind=chat|mic|both|mic_listen|mic_speak, count=1..4 — quét phòng có người/đông người nhất rồi tự nối chat/mic/cả 2 ngay), "mute_chat", "unmute_chat", "fake_chat" (target=UID, arg=nội dung, arg2=tên), "stop_cloud", "start_cloud", "scan_rooms", "leave_room", "chat_stats".
 [QUẢN TRỊ & PHÒNG]: "kick" (arg="ban" nếu cấm), "clearbag", "kill", "set_hp" (arg=số máu), "heal", "hurt", "tp_here", "tp_to", "tp_home", "rename", "run_speed", "jump_power", "launch", "jump", "fly" (arg="on"|"off"), "freeze" (arg="on"|"off"), "god" (arg="on"|"off"), "shake", "vibrate", "buff", "clearbuff", "skin", "scale", "team", "food", "act", "effect", "time" (arg=0-23: tối=22, sáng=8, trưa=12), "weather" (arg="rain"|"snow"|"clear"), "spawn_mob" (target=UID_hoặc_0, arg=ID: quái=3101, gà=3400, cừu=3401, bò=3402, lợn=3403, sói/cáo=3404, mèo=3405, gấu=3406, chó=3407, khủng long/rồng=3410, arg2=SỐ_LƯỢNG 1..200), "spawn_item" (arg=ID, arg2=SỐ_LƯỢNG 1..256), "place_block", "break_block", "players", "say", "help", "chat".
@@ -1812,6 +1812,245 @@ function Resolve-HeadlessUidInfo([string]$uid, [bool]$force = $false) {
 }
 
 $script:LastHeadlessRosterSyncUtc = [DateTime]::MinValue
+$script:HeadlessAntiMicOn = $true
+$script:HeadlessAntiMicSuspects = @{}
+$script:HeadlessAntiMicAnnounced = @{}
+$script:LastHeadlessAntiMicAllowUtc = [DateTime]::MinValue
+$script:LastHeadlessAntiMicAllowCsv = ""
+
+if (-not ('MwHeadlessAntiMicGuard' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Threading;
+
+public static class MwHeadlessAntiMicGuard {
+    private static readonly object Sync = new object();
+    private static Process Proc;
+    private static StreamWriter InWriter;
+    private static string ActiveChannel = "";
+    private static int ActivePid = 0;
+    private static int KickTotal = 0;
+    private static ConcurrentQueue<string> SuspectQ = new ConcurrentQueue<string>();
+    private static ConcurrentQueue<string> KickedQ = new ConcurrentQueue<string>();
+
+    public static bool IsAlive() {
+        lock (Sync) { return Proc != null && !Proc.HasExited; }
+    }
+    public static string GetChannel() {
+        lock (Sync) { return ActiveChannel ?? ""; }
+    }
+    public static int GetPid() {
+        lock (Sync) { return (Proc != null && !Proc.HasExited) ? ActivePid : 0; }
+    }
+    public static int GetKickTotal() {
+        return Volatile.Read(ref KickTotal);
+    }
+    public static void Stop() {
+        Process p = null; StreamWriter w = null;
+        lock (Sync) {
+            p = Proc; w = InWriter;
+            Proc = null; InWriter = null;
+            ActiveChannel = ""; ActivePid = 0;
+        }
+        try { if (w != null) { w.WriteLine("QUIT"); w.Flush(); w.Close(); } } catch {}
+        try {
+            if (p != null && !p.HasExited) {
+                if (!p.WaitForExit(600)) p.Kill();
+            }
+            if (p != null) p.Dispose();
+        } catch {}
+        string dump;
+        while (SuspectQ.TryDequeue(out dump)) {}
+        while (KickedQ.TryDequeue(out dump)) {}
+    }
+    public static bool Start(string exePath, string channelId, string ctrlUin, string allowCsv) {
+        Stop();
+        if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath) || string.IsNullOrEmpty(channelId)) return false;
+        var psi = new ProcessStartInfo {
+            FileName = exePath,
+            Arguments = "--guard \"" + channelId + "\" " + ctrlUin + " \"" + (allowCsv ?? "") + "\"",
+            WorkingDirectory = Path.GetDirectoryName(exePath),
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = false,
+            StandardOutputEncoding = Encoding.UTF8
+        };
+        Process p = new Process { StartInfo = psi };
+        if (!p.Start()) return false;
+        StreamWriter w = new StreamWriter(p.StandardInput.BaseStream, new UTF8Encoding(false)) { AutoFlush = true };
+        lock (Sync) {
+            Proc = p;
+            InWriter = w;
+            ActiveChannel = channelId;
+            ActivePid = p.Id;
+        }
+        Thread t = new Thread(() => {
+            try {
+                string line;
+                while ((line = p.StandardOutput.ReadLine()) != null) {
+                    line = line.Trim();
+                    if (line.StartsWith("SUSPECT ")) {
+                        string u = line.Substring(8).Trim();
+                        if (u.Length >= 5) SuspectQ.Enqueue(u);
+                    } else if (line.StartsWith("KICKED ")) {
+                        string[] parts = line.Split(new[] {' '}, StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 2) {
+                            Interlocked.Increment(ref KickTotal);
+                            KickedQ.Enqueue(parts[1].Trim());
+                        }
+                    }
+                }
+            } catch {}
+            lock (Sync) {
+                if (Proc == p) { Proc = null; InWriter = null; ActiveChannel = ""; ActivePid = 0; }
+            }
+        }) { IsBackground = true };
+        t.Start();
+        return true;
+    }
+    public static void SendCmd(string cmdLine) {
+        if (string.IsNullOrEmpty(cmdLine)) return;
+        lock (Sync) {
+            if (Proc == null || Proc.HasExited || InWriter == null) return;
+            try { InWriter.WriteLine(cmdLine); InWriter.Flush(); } catch {}
+        }
+    }
+    public static string DequeueSuspect() { string s; return SuspectQ.TryDequeue(out s) ? s : null; }
+    public static string DequeueKicked()  { string s; return KickedQ.TryDequeue(out s) ? s : null; }
+}
+"@ -ErrorAction SilentlyContinue
+}
+
+function Get-HeadlessAntiMicAllowSet {
+    $allow = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($u0 in @($OwnerUin, $script:LocalClientUin, $script:HeadlessRoomOwner, [MwHeadlessAiFollower]::GetBotUin())) {
+        $nu = Normalize-MwUid ([string]$u0)
+        if ($nu) { $null = $allow.Add($nu) }
+    }
+    if ($script:HeadlessRoomPlayers) {
+        foreach ($k in @($script:HeadlessRoomPlayers.Keys)) {
+            $nu = Normalize-MwUid ([string]$k)
+            if ($nu) { $null = $allow.Add($nu) }
+        }
+    }
+    try {
+        $wlPath = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_antibotmic_whitelist.txt" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_antibotmic_whitelist.txt" }
+        if (Test-Path $wlPath) {
+            foreach ($ln in @(Get-Content $wlPath -ErrorAction SilentlyContinue)) {
+                if ($ln -match '(\d{5,12})') {
+                    $nu = Normalize-MwUid $Matches[1]
+                    if ($nu) { $null = $allow.Add($nu) }
+                }
+            }
+        }
+    } catch {}
+    return $allow
+}
+
+function Sync-HeadlessAntiMicGuard {
+    if (-not $script:HeadlessAntiMicOn -or (-not $script:HeadlessAiActive) -or (-not [MwHeadlessAiFollower]::IsAlive())) {
+        if ([MwHeadlessAntiMicGuard]::IsAlive()) {
+            [MwHeadlessAntiMicGuard]::Stop()
+            $script:HeadlessAntiMicSuspects.Clear()
+            $script:LastHeadlessAntiMicAllowCsv = ""
+        }
+        return
+    }
+    $ymCh = [MwHeadlessAiFollower]::GetYouMeChannel()
+    if (-not $ymCh -or $ymCh.IndexOf("_229546948ed9bc3008943cfed67b91e7") -lt 0) { return }
+
+    $allowSet = Get-HeadlessAntiMicAllowSet
+    $allowCsv = (@($allowSet) | Sort-Object) -join ","
+    $nowU = [DateTime]::UtcNow
+
+    if ((-not [MwHeadlessAntiMicGuard]::IsAlive()) -or ([MwHeadlessAntiMicGuard]::GetChannel() -ne $ymCh)) {
+        $vExe = if ($script:BridgeDir) { Join-Path $script:BridgeDir "mw_voice.exe" } else { "C:\Users\PC\Desktop\mw_bot_cpp\mw_voice.exe" }
+        if (-not (Test-Path $vExe)) { return }
+        $hashVal = [Math]::Abs($ymCh.GetHashCode()) % 9000000
+        $ctrlUin = [string](1990000000 + $hashVal)
+        $script:HeadlessAntiMicSuspects.Clear()
+        $script:LastHeadlessAntiMicAllowCsv = $allowCsv
+        $script:LastHeadlessAntiMicAllowUtc = $nowU
+        if ([MwHeadlessAntiMicGuard]::Start($vExe, $ymCh, $ctrlUin, $allowCsv)) {
+            Write-BridgeLog "[HEADLESS-ANTIMIC] Started --guard on ch=$ymCh ctrl=$ctrlUin allow=$($allowSet.Count)"
+        }
+        return
+    }
+
+    if ($allowCsv -ne $script:LastHeadlessAntiMicAllowCsv -or (($nowU - $script:LastHeadlessAntiMicAllowUtc).TotalSeconds -ge 12.0)) {
+        [MwHeadlessAntiMicGuard]::SendCmd("ALLOW $allowCsv")
+        $script:LastHeadlessAntiMicAllowCsv = $allowCsv
+        $script:LastHeadlessAntiMicAllowUtc = $nowU
+    }
+
+    # Collect new SUSPECT events
+    while ($true) {
+        $su = [MwHeadlessAntiMicGuard]::DequeueSuspect()
+        if (-not $su) { break }
+        $nsu = Normalize-MwUid $su
+        if (-not $nsu) { continue }
+        if ($allowSet.Contains($nsu)) {
+            [MwHeadlessAntiMicGuard]::SendCmd("ADD_ALLOW $nsu")
+            continue
+        }
+        if (-not $script:HeadlessAntiMicSuspects.ContainsKey($nsu)) {
+            $script:HeadlessAntiMicSuspects[$nsu] = $nowU
+            Write-BridgeLog "[HEADLESS-ANTIMIC] Observing suspect UID=$nsu on ch=$ymCh"
+        }
+    }
+
+    # Verify suspects after observation window (6s P2P / 12s Cloud) against fresh live roster before CONFIRM_KICK
+    $obsSec = if ([MwHeadlessAiFollower]::IsCloudRoom()) { 12.0 } else { 6.0 }
+    $readySuspects = @()
+    foreach ($k in @($script:HeadlessAntiMicSuspects.Keys)) {
+        if ($allowSet.Contains($k)) {
+            $script:HeadlessAntiMicSuspects.Remove($k)
+            continue
+        }
+        if ((($nowU - $script:HeadlessAntiMicSuspects[$k]).TotalSeconds) -ge $obsSec) {
+            $readySuspects += $k
+        }
+    }
+    if ($readySuspects.Count -gt 0) {
+        Sync-HeadlessRoomRoster $true
+        $freshAllow = Get-HeadlessAntiMicAllowSet
+        $freshCsv = (@($freshAllow) | Sort-Object) -join ","
+        if ($freshCsv -ne $script:LastHeadlessAntiMicAllowCsv) {
+            [MwHeadlessAntiMicGuard]::SendCmd("ALLOW $freshCsv")
+            $script:LastHeadlessAntiMicAllowCsv = $freshCsv
+        }
+        foreach ($su in $readySuspects) {
+            if ($freshAllow.Contains($su)) {
+                [MwHeadlessAntiMicGuard]::SendCmd("ADD_ALLOW $su")
+                $script:HeadlessAntiMicSuspects.Remove($su)
+            } else {
+                [MwHeadlessAntiMicGuard]::SendCmd("CONFIRM_KICK $su 60")
+                $script:HeadlessAntiMicSuspects[$su] = $nowU
+                Write-BridgeLog "[HEADLESS-ANTIMIC] CONFIRM_KICK intruder UID=$su on ch=$ymCh"
+            }
+        }
+    }
+
+    # Announce confirmed kicks in room chat (dedup 20s per UID)
+    while ($true) {
+        $ku = [MwHeadlessAntiMicGuard]::DequeueKicked()
+        if (-not $ku) { break }
+        $script:HeadlessAntiMicSuspects.Remove($ku)
+        Write-BridgeLog "[HEADLESS-ANTIMIC] KICKED intruder UID=$ku from ch=$ymCh"
+        $canAnn = (-not $script:HeadlessAntiMicAnnounced.ContainsKey($ku)) -or ((($nowU - $script:HeadlessAntiMicAnnounced[$ku]).TotalSeconds) -ge 20.0)
+        if ($canAnn) {
+            $script:HeadlessAntiMicAnnounced[$ku] = $nowU
+            $null = Send-YellowRoomChat "[Anti-Mic] Phát hiện nghe lén (UID $ku) -> đã đá khỏi kênh mic!"
+        }
+    }
+}
+
 function Sync-HeadlessRoomRoster([bool]$force = $false) {
     if (-not $script:HeadlessAiActive -or (-not [MwHeadlessAiFollower]::IsAlive())) { return }
     $nowR = [DateTime]::UtcNow
@@ -1964,6 +2203,7 @@ function Ensure-HeadlessAiFollower {
         Sync-PcAiLease $localGameActive
     }
     if ($localGameActive) {
+        if ([MwHeadlessAntiMicGuard]::IsAlive()) { [MwHeadlessAntiMicGuard]::Stop() }
         if ([MwHeadlessAiFollower]::IsAlive() -or $script:HeadlessAiActive) {
             [MwHeadlessAiFollower]::Stop()
             $script:HeadlessAiActive = $false
@@ -1997,9 +2237,11 @@ function Ensure-HeadlessAiFollower {
             $script:RoomOwner = $hOwn
         }
         Sync-HeadlessRoomRoster $false
+        Sync-HeadlessAntiMicGuard
         return
     }
     $script:HeadlessAiActive = $false
+    if ([MwHeadlessAntiMicGuard]::IsAlive()) { [MwHeadlessAntiMicGuard]::Stop() }
     if ($sawRoomSwitch) { $script:HeadlessRoomOwner = "" }
     # Wait at least 5s after startup/last local IPC before trying headless follow
     if ((-not $HeadlessOnly) -and $script:LastLocalIpcOkUtc -ne [DateTime]::MinValue -and (($nowU - $script:LastLocalIpcOkUtc).TotalSeconds -lt 5.0) -and $script:LastLocalInRoomUtc -ne [DateTime]::MinValue -and (($nowU - $script:LastLocalInRoomUtc).TotalSeconds -lt 8.0)) {
@@ -2027,6 +2269,7 @@ function Ensure-HeadlessAiFollower {
         }
         Write-BridgeLog "[HEADLESS-AI] Connected to room of $($script:HeadlessFollowUid) (owner=$($script:HeadlessRoomOwner), rid=$([MwHeadlessAiFollower]::GetRid()), ym=$([MwHeadlessAiFollower]::GetYouMeChannel()), bot_uin=$([MwHeadlessAiFollower]::GetBotUin()), isHost=$($script:IsHost)) — Phone/Headless /AI READY!"
         Sync-HeadlessRoomRoster $true
+        Sync-HeadlessAntiMicGuard
     } else {
         $errH = [MwHeadlessAiFollower]::GetLastErr()
         if ($errH -and $errH -notin @("not_in_room","offline","no_room","connect_failed")) {
@@ -12268,6 +12511,7 @@ function Test-ParentGoneAndShutdown {
     try { $null = Stop-AiBotmic } catch {}
     try { $null = Stop-AiBotchat } catch {}
     try { [MwHeadlessAiFollower]::Stop() } catch {}
+    try { [MwHeadlessAntiMicGuard]::Stop() } catch {}
     try { Release-PcAiLease } catch {}
     try { $null = [MwAiChatHub]::StopAll() } catch {}
     try { Set-AutoNoimicWhitelist "" } catch {}
@@ -12321,7 +12565,7 @@ $AdminActions = @(
     "place_block","break_block","effect","say","fake_chat","mute_mic","unmute_mic","mute_chat","unmute_chat",
     "stop_cloud","start_cloud","leave_room","autokick_add","autokick_del",
     "void","lock","unlock","dog","morph","despawn","lose","cage","rainbow","autokill_add","autokill_del",
-    "guard_on","guard_off","anti_map_on","anti_map_off",
+    "guard_on","guard_off","anti_map_on","anti_map_off","antimic_on","antimic_off","antimic_status",
     "botlag","crashmap","stoplag","xoanguoi",
     "miclock","micunlock","botmic_de","botmic_stop","botmic_vol","botchat_de","botchat_stop","chatma","chat_bridge_start","chat_bridge_stop","chat_bridge_status","mic_bridge_start","mic_bridge_stop","mic_bridge_status","mic_chat_bridge_start","mic_listen_only","mic_listen_private","mic_speak_only","connect_full_room","find_connect_busy",
     "music_play","music_stop","music_pause","music_resume","music_vol","music_eq","music_status","music_list",
@@ -13365,6 +13609,12 @@ while ($true) {
                 } elseif ($qNorm -match '^\??(?:(?:bat|mo|lam(?:\s+cai)?|chay)\s+)?\??(?:noi\s*(?:2\s*(?:doan\s*|ben\s*)?)?chat|chat\s*2\s*chieu|cau\s*chat|ghep\s*chat|noichat|chatbridge)(?:\s+(.+))?$') {
                     $cbRaw = if ($Matches[1]) { $Matches[1].Trim() } else { "" }
                     $plan = @{ action = "chat_bridge_start"; target = "0"; arg = $cbRaw; arg2 = ""; reply = "" }
+                } elseif ($qNorm -match '^(?:bat|mo|on)\s+(?:anti\s*mic|chong\s*mic|chong\s*nghe\s*len|antibotmic)$' -or $qNorm -match '^(?:anti\s*mic|chong\s*mic|antibotmic)\s+on$') {
+                    $plan = @{ action = "antimic_on"; target = "0"; arg = ""; arg2 = ""; reply = "" }
+                } elseif ($qNorm -match '^(?:tat|ngat|dung|off)\s+(?:anti\s*mic|chong\s*mic|chong\s*nghe\s*len|antibotmic)$' -or $qNorm -match '^(?:anti\s*mic|chong\s*mic|antibotmic)\s+off$') {
+                    $plan = @{ action = "antimic_off"; target = "0"; arg = ""; arg2 = ""; reply = "" }
+                } elseif ($qNorm -match '^(?:(?:trang\s*thai|check|xem)\s+)?(?:anti\s*mic|chong\s*mic|chong\s*nghe\s*len|antibotmic)$') {
+                    $plan = @{ action = "antimic_status"; target = "0"; arg = ""; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:tat|dung|stop|ngat|ngung|huy)\s*(?:ket\s*noi|noi\s*phong|theo\s*doi\s*phong|noi\s*(?:ca\s*2|ca\s*hai|full)|ca\s*2|ca\s*hai|full|ca\s*mic\s*(?:ca|va|voi|\+)\s*chat|ca\s*chat\s*(?:ca|va|voi|\+)\s*mic|mic\s*(?:va|voi|\+|ca)\s*chat|chat\s*(?:va|voi|\+|ca)\s*mic)$') {
                     $plan = @{ action = "botmic_stop"; target = "0"; arg = "both"; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '(?:qu(?:ye|e)t\s*phong|tim\s*phong|san\s*phong|loc\s*phong).*(?:noi\s*chat|noichat|noi\s*mic|noimic|noi\s*(?:ca\s*2|ca\s*hai|full)|nghe\s*1\s*chieu|chi\s*nghe|loa\s*tong|noi\s*1\s*chieu|noi\s*thoai)' -or $qNorm -match '^(?:noi\s*(?:chat|mic|ca\s*2|ca\s*hai|full)|noichat|noimic)\s+(?:phong\s*)?(?:dong(?:\s*nguoi|\s*nhat)?|co\s*nguoi|san\s*nguoi|ngau\s*nhien|random)\b') {
@@ -14098,6 +14348,22 @@ while ($true) {
                         $GuardEnabled = $false
                         $replyLines = @("Hai~ Em tắt bảo vệ phòng cho Onii-chan rồi ạ~")
                         Write-BridgeLog "[GUARD] OFF"
+                    } elseif ($act -eq "antimic_on") {
+                        $script:HeadlessAntiMicOn = $true
+                        Sync-HeadlessAntiMicGuard
+                        $replyLines = @("Hai~ Em đã bật Anti-Mic tự động cho Onii-chan rồi nha~ Phát hiện ai nghe lén là em đá khỏi kênh mic liền!")
+                        Write-BridgeLog "[HEADLESS-ANTIMIC] Enabled by /AI"
+                    } elseif ($act -eq "antimic_off") {
+                        $script:HeadlessAntiMicOn = $false
+                        [MwHeadlessAntiMicGuard]::Stop()
+                        $script:HeadlessAntiMicSuspects.Clear()
+                        $replyLines = @("Hai~ Em tạm tắt Anti-Mic tự động cho Onii-chan rồi ạ~")
+                        Write-BridgeLog "[HEADLESS-ANTIMIC] Disabled by /AI"
+                    } elseif ($act -eq "antimic_status") {
+                        $amRun = [MwHeadlessAntiMicGuard]::IsAlive()
+                        $amKicks = [MwHeadlessAntiMicGuard]::GetKickTotal()
+                        $amSt = if ($script:HeadlessAntiMicOn) { if ($amRun) { "ĐANG BẬT (đang canh mic, đã đá $amKicks nghe lén)" } else { "ĐANG BẬT (chờ vào phòng)" } } else { "ĐANG TẮT" }
+                        $replyLines = @("[Anti-Mic AI] Trạng thái: $amSt. Bật/tắt: /AI bat antimic | /AI tat antimic.")
                     } elseif ($act -eq "anti_map_on") {
                         if ($script:HeadlessAiActive) {
                             $execFailed = $true
@@ -14204,8 +14470,11 @@ while ($true) {
                         }
                         $orphanKilled = 0
                         if ($isStopAll) {
-                            foreach ($op in @(Get-Process -Name mw_voice, mw_voice_relay -ErrorAction SilentlyContinue)) {
-                                try { Stop-Process -Id $op.Id -Force -ErrorAction SilentlyContinue; $orphanKilled++ } catch {}
+                            $guardPidNow = [MwHeadlessAntiMicGuard]::GetPid()
+                            foreach ($op in @(Get-CimInstance Win32_Process -Filter "Name='mw_voice.exe' OR Name='mw_voice_relay.exe'" -ErrorAction SilentlyContinue)) {
+                                if ($guardPidNow -gt 0 -and $op.ProcessId -eq $guardPidNow) { continue }
+                                if ($op.CommandLine -and $op.CommandLine -like '*--guard*') { continue }
+                                try { Stop-Process -Id $op.ProcessId -Force -ErrorAction SilentlyContinue; $orphanKilled++ } catch {}
                             }
                         }
                         $anySt = ($stopped -or $stoppedC -or $stoppedBridgeC -or $stoppedM -gt 0 -or $orphanKilled -gt 0)
@@ -14862,7 +15131,7 @@ while ($true) {
                     }
                 }
                 # Bo goi LLM thu 2 (Invoke-DynamicActionQuip ton them 1.4-2s moi lenh) de lenh fast-path phan hoi tuc thi (<150ms)
-                $dataOnlyActs = @("web_search","check_ig","check_discord","check_tiktok","soi_all","analyze_social","check_uid","botmic_de","botmic_stop","botmic_vol","botchat_de","botchat_stop","chatma","chat_bridge_start","chat_bridge_stop","chat_bridge_status","mic_bridge_start","mic_bridge_stop","mic_bridge_status","mic_chat_bridge_start","mic_listen_only","mic_listen_private","mic_speak_only","connect_full_room","find_connect_busy","role_guide","role_list","role_check","role_set","role_del","role_clear","check_alts","micwho","players","chat_stats","guard_status","anti_map_status","autokick_list","scan_rooms","fake_chat","rainbow","say","help","chat","music_play","music_stop","music_pause","music_resume","music_vol","music_eq","music_status","music_list")
+                $dataOnlyActs = @("web_search","check_ig","check_discord","check_tiktok","soi_all","analyze_social","check_uid","botmic_de","botmic_stop","botmic_vol","botchat_de","botchat_stop","chatma","chat_bridge_start","chat_bridge_stop","chat_bridge_status","mic_bridge_start","mic_bridge_stop","mic_bridge_status","mic_chat_bridge_start","mic_listen_only","mic_listen_private","mic_speak_only","connect_full_room","find_connect_busy","role_guide","role_list","role_check","role_set","role_del","role_clear","check_alts","micwho","players","chat_stats","guard_status","anti_map_status","antimic_on","antimic_off","antimic_status","autokick_list","scan_rooms","fake_chat","rainbow","say","help","chat","music_play","music_stop","music_pause","music_resume","music_vol","music_eq","music_status","music_list")
                 $replyNorm0 = if ($replyLines.Count -ge 1) { Remove-Diacritics ([string]$replyLines[0]) } else { "" }
                 if ($false -and $isFastPlan -and (-not $execFailed) -and (Test-IsOwnerUin $uin) -and ($dataOnlyActs -notcontains $act) -and $replyLines.Count -eq 1 -and $replyNorm0 -notmatch '^(?:Khong|Chua|Thuc hien chua|Lenh khong|Dang o che do)') {
                     if ($null -eq $recentChatText) { $recentChatText = Get-RecentRoomChat }
