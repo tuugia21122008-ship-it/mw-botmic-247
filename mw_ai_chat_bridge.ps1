@@ -1836,6 +1836,7 @@ public static class MwHeadlessAntiMicGuard {
     private static int KickTotal = 0;
     private static ConcurrentQueue<string> SuspectQ = new ConcurrentQueue<string>();
     private static ConcurrentQueue<string> KickedQ = new ConcurrentQueue<string>();
+    private static ConcurrentQueue<string> EventQ = new ConcurrentQueue<string>();
 
     public static bool IsAlive() {
         lock (Sync) { return Proc != null && !Proc.HasExited; }
@@ -1866,6 +1867,7 @@ public static class MwHeadlessAntiMicGuard {
         string dump;
         while (SuspectQ.TryDequeue(out dump)) {}
         while (KickedQ.TryDequeue(out dump)) {}
+        while (EventQ.TryDequeue(out dump)) {}
     }
     public static bool Start(string exePath, string channelId, string ctrlUin, string allowCsv) {
         Stop();
@@ -1897,13 +1899,20 @@ public static class MwHeadlessAntiMicGuard {
                     line = line.Trim();
                     if (line.StartsWith("SUSPECT ")) {
                         string u = line.Substring(8).Trim();
-                        if (u.Length >= 5) SuspectQ.Enqueue(u);
+                        if (u.Length >= 4) SuspectQ.Enqueue(u);
                     } else if (line.StartsWith("KICKED ")) {
                         string[] parts = line.Split(new[] {' '}, StringSplitOptions.RemoveEmptyEntries);
                         if (parts.Length >= 2) {
-                            Interlocked.Increment(ref KickTotal);
-                            KickedQ.Enqueue(parts[1].Trim());
+                            string kErr = parts.Length >= 3 ? parts[2].Trim() : "0";
+                            if (kErr == "0") {
+                                Interlocked.Increment(ref KickTotal);
+                                KickedQ.Enqueue(parts[1].Trim());
+                            } else {
+                                EventQ.Enqueue("KICKED_ERR " + parts[1].Trim() + " " + kErr);
+                            }
                         }
+                    } else if (line.StartsWith("KICK_FAIL ") || line.StartsWith("KICK_GONE ")) {
+                        EventQ.Enqueue(line);
                     }
                 }
             } catch {}
@@ -1923,20 +1932,43 @@ public static class MwHeadlessAntiMicGuard {
     }
     public static string DequeueSuspect() { string s; return SuspectQ.TryDequeue(out s) ? s : null; }
     public static string DequeueKicked()  { string s; return KickedQ.TryDequeue(out s) ? s : null; }
+    public static string DequeueEvent()   { string s; return EventQ.TryDequeue(out s) ? s : null; }
 }
 "@ -ErrorAction SilentlyContinue
 }
 
+function Test-IsFakeYouMeBotUid([string]$rawUid) {
+    $u = ([string]$rawUid).Trim()
+    if (-not $u) { return $false }
+    if ($u -notmatch '^\d+$') { return $true }
+    if ($u.Length -lt 9 -or $u.Length -gt 10) { return $true }
+    # Known fake/eavesdropper YouMe UID ranges: 999xxxxxx, 988xxxxxx, 98xxxxxxx, 99xxxxxxx, >= 1900000000
+    if ($u -match '^(?:98\d{7}|99\d{7}|19[89]\d{7})$') { return $true }
+    $v = [int64]$u
+    if ($v -lt 1000000000L -or $v -ge 1900000000L) { return $true }
+    return $false
+}
+
 function Get-HeadlessAntiMicAllowSet {
     $allow = New-Object System.Collections.Generic.HashSet[string]
+    $addBoth = {
+        param([string]$raw)
+        $r = ([string]$raw).Trim()
+        if ($r -and $r.Length -ge 4) {
+            $null = $allow.Add($r)
+            if ($r -match '^\d{10}$') { $null = $allow.Add($r) }
+            elseif ($r -match '^\d{9}$') {
+                $nu = Normalize-MwUid $r
+                if ($nu) { $null = $allow.Add($nu) }
+            }
+        }
+    }
     foreach ($u0 in @($OwnerUin, $script:LocalClientUin, $script:HeadlessRoomOwner, [MwHeadlessAiFollower]::GetBotUin())) {
-        $nu = Normalize-MwUid ([string]$u0)
-        if ($nu) { $null = $allow.Add($nu) }
+        & $addBoth ([string]$u0)
     }
     if ($script:HeadlessRoomPlayers) {
         foreach ($k in @($script:HeadlessRoomPlayers.Keys)) {
-            $nu = Normalize-MwUid ([string]$k)
-            if ($nu) { $null = $allow.Add($nu) }
+            & $addBoth ([string]$k)
         }
     }
     try {
@@ -1944,8 +1976,7 @@ function Get-HeadlessAntiMicAllowSet {
         if (Test-Path $wlPath) {
             foreach ($ln in @(Get-Content $wlPath -ErrorAction SilentlyContinue)) {
                 if ($ln -match '(\d{5,12})') {
-                    $nu = Normalize-MwUid $Matches[1]
-                    if ($nu) { $null = $allow.Add($nu) }
+                    & $addBoth $Matches[1]
                 }
             }
         }
@@ -1953,11 +1984,14 @@ function Get-HeadlessAntiMicAllowSet {
     return $allow
 }
 
+$script:HeadlessAntiMicKickDedup = @{}
+
 function Sync-HeadlessAntiMicGuard {
     if (-not $script:HeadlessAntiMicOn -or (-not $script:HeadlessAiActive) -or (-not [MwHeadlessAiFollower]::IsAlive())) {
         if ([MwHeadlessAntiMicGuard]::IsAlive()) {
             [MwHeadlessAntiMicGuard]::Stop()
             $script:HeadlessAntiMicSuspects.Clear()
+            $script:HeadlessAntiMicKickDedup.Clear()
             $script:LastHeadlessAntiMicAllowCsv = ""
         }
         return
@@ -1975,6 +2009,7 @@ function Sync-HeadlessAntiMicGuard {
         $hashVal = [Math]::Abs($ymCh.GetHashCode()) % 9000000
         $ctrlUin = [string](1990000000 + $hashVal)
         $script:HeadlessAntiMicSuspects.Clear()
+        $script:HeadlessAntiMicKickDedup.Clear()
         $script:LastHeadlessAntiMicAllowCsv = $allowCsv
         $script:LastHeadlessAntiMicAllowUtc = $nowU
         if ([MwHeadlessAntiMicGuard]::Start($vExe, $ymCh, $ctrlUin, $allowCsv)) {
@@ -1989,24 +2024,45 @@ function Sync-HeadlessAntiMicGuard {
         $script:LastHeadlessAntiMicAllowUtc = $nowU
     }
 
-    # Collect new SUSPECT events
+    # Log KICK_FAIL / KICK_GONE / KICKED_ERR diagnostics from mw_voice.exe --guard
     while ($true) {
-        $su = [MwHeadlessAntiMicGuard]::DequeueSuspect()
-        if (-not $su) { break }
-        $nsu = Normalize-MwUid $su
-        if (-not $nsu) { continue }
-        if ($allowSet.Contains($nsu)) {
-            [MwHeadlessAntiMicGuard]::SendCmd("ADD_ALLOW $nsu")
-            continue
-        }
-        if (-not $script:HeadlessAntiMicSuspects.ContainsKey($nsu)) {
-            $script:HeadlessAntiMicSuspects[$nsu] = $nowU
-            Write-BridgeLog "[HEADLESS-ANTIMIC] Observing suspect UID=$nsu on ch=$ymCh"
+        $evLine = [MwHeadlessAntiMicGuard]::DequeueEvent()
+        if (-not $evLine) { break }
+        Write-BridgeLog "[HEADLESS-ANTIMIC] $evLine on ch=$ymCh"
+        if ($evLine -match '^(?:KICK_GONE|KICK_FAIL)\s+(\S+)') {
+            $script:HeadlessAntiMicSuspects.Remove($Matches[1])
         }
     }
 
-    # Verify suspects after observation window (6s P2P / 12s Cloud) against fresh live roster before CONFIRM_KICK
-    $obsSec = if ([MwHeadlessAiFollower]::IsCloudRoom()) { 12.0 } else { 6.0 }
+    # Collect new SUSPECT events (KEEP EXACT RAW YouMe UID — NEVER run Normalize-MwUid on 9-digit fake bots!)
+    while ($true) {
+        $rawSu = [MwHeadlessAntiMicGuard]::DequeueSuspect()
+        if (-not $rawSu) { break }
+        $rawSu = $rawSu.Trim()
+        if (-not $rawSu) { continue }
+        if ($allowSet.Contains($rawSu)) {
+            [MwHeadlessAntiMicGuard]::SendCmd("ADD_ALLOW $rawSu")
+            continue
+        }
+        # Fake/eavesdropper bot UIDs (999xxxxxx, 988xxxxxx, 199xxxxxxx, 198xxxxxxx, non-10-digit) -> INSTANT 0ms CONFIRM_KICK 3600s!
+        if (Test-IsFakeYouMeBotUid $rawSu) {
+            $canKickNow = (-not $script:HeadlessAntiMicKickDedup.ContainsKey($rawSu)) -or ((($nowU - $script:HeadlessAntiMicKickDedup[$rawSu]).TotalSeconds) -ge 3.5)
+            if ($canKickNow) {
+                $script:HeadlessAntiMicKickDedup[$rawSu] = $nowU
+                $script:HeadlessAntiMicSuspects.Remove($rawSu)
+                [MwHeadlessAntiMicGuard]::SendCmd("CONFIRM_KICK $rawSu 3600")
+                Write-BridgeLog "[HEADLESS-ANTIMIC] INSTANT CONFIRM_KICK fake-bot UID=$rawSu (3600s) on ch=$ymCh"
+            }
+            continue
+        }
+        if (-not $script:HeadlessAntiMicSuspects.ContainsKey($rawSu)) {
+            $script:HeadlessAntiMicSuspects[$rawSu] = $nowU
+            Write-BridgeLog "[HEADLESS-ANTIMIC] Observing suspect UID=$rawSu on ch=$ymCh"
+        }
+    }
+
+    # Verify real-looking 10-digit suspects after observation window (5s P2P / 10s Cloud) against fresh live roster & CP room_owner
+    $obsSec = if ([MwHeadlessAiFollower]::IsCloudRoom()) { 10.0 } else { 5.0 }
     $readySuspects = @()
     foreach ($k in @($script:HeadlessAntiMicSuspects.Keys)) {
         if ($allowSet.Contains($k)) {
@@ -2025,19 +2081,39 @@ function Sync-HeadlessAntiMicGuard {
             [MwHeadlessAntiMicGuard]::SendCmd("ALLOW $freshCsv")
             $script:LastHeadlessAntiMicAllowCsv = $freshCsv
         }
+        $curOwner = Normalize-MwUid ([string]$script:HeadlessRoomOwner)
         foreach ($su in $readySuspects) {
+            $script:HeadlessAntiMicSuspects.Remove($su)
             if ($freshAllow.Contains($su)) {
                 [MwHeadlessAntiMicGuard]::SendCmd("ADD_ALLOW $su")
-                $script:HeadlessAntiMicSuspects.Remove($su)
-            } else {
-                [MwHeadlessAntiMicGuard]::SendCmd("CONFIRM_KICK $su 60")
-                $script:HeadlessAntiMicSuspects[$su] = $nowU
-                Write-BridgeLog "[HEADLESS-ANTIMIC] CONFIRM_KICK intruder UID=$su on ch=$ymCh"
+                continue
+            }
+            # Double-check suspect's live room_owner via mw_profile so a real room player whose roster lagged is NEVER falsely kicked
+            $isRealMember = $false
+            if ($su -match '^1\d{9}$' -and $curOwner) {
+                try {
+                    $sInfo = Resolve-HeadlessUidInfo $su $true
+                    if ($sInfo -and $sInfo.ok -and $sInfo.room_owner -and (Normalize-MwUid ([string]$sInfo.room_owner)) -eq $curOwner) {
+                        $isRealMember = $true
+                    }
+                } catch {}
+            }
+            if ($isRealMember) {
+                $script:HeadlessRoomPlayers[$su] = "UID_$su"
+                [MwHeadlessAntiMicGuard]::SendCmd("ADD_ALLOW $su")
+                Write-BridgeLog "[HEADLESS-ANTIMIC] Verified real room member UID=$su (in room $curOwner) -> ADD_ALLOW"
+                continue
+            }
+            $canKick = (-not $script:HeadlessAntiMicKickDedup.ContainsKey($su)) -or ((($nowU - $script:HeadlessAntiMicKickDedup[$su]).TotalSeconds) -ge 3.5)
+            if ($canKick) {
+                $script:HeadlessAntiMicKickDedup[$su] = $nowU
+                [MwHeadlessAntiMicGuard]::SendCmd("CONFIRM_KICK $su 600")
+                Write-BridgeLog "[HEADLESS-ANTIMIC] CONFIRM_KICK intruder UID=$su (600s) on ch=$ymCh"
             }
         }
     }
 
-    # Announce confirmed kicks in room chat (dedup 20s per UID)
+    # Announce confirmed kicks (err=0 only) in room chat (dedup 20s per UID)
     while ($true) {
         $ku = [MwHeadlessAntiMicGuard]::DequeueKicked()
         if (-not $ku) { break }
@@ -2075,7 +2151,9 @@ function Sync-HeadlessRoomRoster([bool]$force = $false) {
                 }
             }
         }
-        if ($freshRoom.Count -gt 0) { $script:HeadlessRoomPlayers = $freshRoom }
+        if ($freshRoom.Count -gt 0) {
+            foreach ($fk in @($freshRoom.Keys)) { $script:HeadlessRoomPlayers[$fk] = $freshRoom[$fk] }
+        }
     }
 }
 
