@@ -77,10 +77,12 @@ def main() -> int:
 
     buckets = {
         "vn": [],
-        "sea_udp": [],
-        "sea_tcp": [],
+        "sghk_udp": [],
+        "sghk_tcp": [],
         "jpkr_udp": [],
         "jpkr_tcp": [],
+        "sea_udp": [],
+        "sea_tcp": [],
     }
     exclude_ips = {
         x.strip() for x in os.environ.get("OVPN_EXCLUDE_IPS", "").split(",") if x.strip()
@@ -101,7 +103,7 @@ def main() -> int:
         cc = cols[6].strip().upper()
         score = int(cols[2].strip()) if cols[2].strip().isdigit() else 0
         b64 = cols[14].strip()
-        if cc in ("VN", "SG", "TH", "HK", "TW", "MY", "ID", "JP", "KR") and b64:
+        if cc in ("VN", "SG", "HK", "TH", "TW", "MY", "ID", "JP", "KR") and b64:
             try:
                 cfg = base64.b64decode(b64).decode("utf-8", errors="ignore")
                 cleaned_lines = [
@@ -114,10 +116,12 @@ def main() -> int:
                 item = (-score, 0 if is_udp else 1, cc, ip, port, cleaned_cfg)
                 if cc == "VN":
                     buckets["vn"].append(item)
-                elif cc in ("SG", "TH", "HK", "TW", "MY", "ID"):
-                    buckets["sea_udp" if is_udp else "sea_tcp"].append(item)
-                else:
+                elif cc in ("SG", "HK"):
+                    buckets["sghk_udp" if is_udp else "sghk_tcp"].append(item)
+                elif cc in ("JP", "KR"):
                     buckets["jpkr_udp" if is_udp else "jpkr_tcp"].append(item)
+                else:
+                    buckets["sea_udp" if is_udp else "sea_tcp"].append(item)
             except Exception:
                 pass
 
@@ -126,10 +130,10 @@ def main() -> int:
 
     # Pre-check TCP candidates in parallel (~1.5s) so dead/firewalled TCP nodes (including VN TCP) are dropped before OpenVPN tries them.
     vn_tcp = [it for it in buckets["vn"] if it[1] == 1]
-    tcp_all = vn_tcp[:10] + buckets["sea_tcp"][:10] + buckets["jpkr_tcp"][:14]
+    tcp_all = vn_tcp[:10] + buckets["sghk_tcp"][:10] + buckets["jpkr_tcp"][:24] + buckets["sea_tcp"][:10]
     live_tcp_eps = set()
     if tcp_all:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=20) as ex:
             fmap = {ex.submit(_tcp_reachable, it[3], it[4]): (it[3], it[4]) for it in tcp_all if it[4] > 0}
             for f, ep in fmap.items():
                 try:
@@ -139,10 +143,11 @@ def main() -> int:
                     pass
 
     live_vn = [it for it in buckets["vn"] if it[1] == 0 or (it[3], it[4]) in live_tcp_eps]
-    live_sea_tcp = [it for it in buckets["sea_tcp"] if (it[3], it[4]) in live_tcp_eps]
+    live_sghk_tcp = [it for it in buckets["sghk_tcp"] if (it[3], it[4]) in live_tcp_eps]
     live_jpkr_tcp = [it for it in buckets["jpkr_tcp"] if (it[3], it[4]) in live_tcp_eps]
+    live_sea_tcp = [it for it in buckets["sea_tcp"] if (it[3], it[4]) in live_tcp_eps]
 
-    # Balanced selection: VN first -> 3 SEA UDP -> 4 live SEA TCP -> 3 JP/KR UDP -> 6 live JP/KR TCP.
+    # Priority: VN -> SG/HK -> JP/KR UDP -> JP/KR live TCP -> remaining SEA (TH/TW/MY/ID).
     selected = []
     seen_ip = set()
     def take(lst, limit):
@@ -157,19 +162,21 @@ def main() -> int:
                 break
 
     take(live_vn, 10)
+    take(buckets["sghk_udp"], 4)
+    take(live_sghk_tcp, 4)
+    take(buckets["jpkr_udp"], 6)
+    take(live_jpkr_tcp, 10)
     take(buckets["sea_udp"], 3)
     take(live_sea_tcp, 4)
-    take(buckets["jpkr_udp"], 3)
-    take(live_jpkr_tcp, 6)
-    if len(selected) < 16:
-        take(buckets["sea_udp"] + buckets["jpkr_udp"] + live_sea_tcp + live_jpkr_tcp, 16 - len(selected))
+    if len(selected) < 24:
+        take(buckets["jpkr_udp"] + live_jpkr_tcp + buckets["sea_udp"] + live_sea_tcp, 24 - len(selected))
 
     auth_path = os.path.join(out_dir, "vpngate_auth.txt")
     with open(auth_path, "w", encoding="ascii") as af:
         af.write("vpn\nvpn\n")
     auth_line = f'auth-user-pass "{auth_path.replace(chr(92), "/")}"\n'
     saved = 0
-    for idx, (_ns, proto_i, cc, ip, _port, cfg) in enumerate(selected[:16]):
+    for idx, (_ns, proto_i, cc, ip, _port, cfg) in enumerate(selected[:24]):
         proto_tag = "udp" if proto_i == 0 else "tcp"
         p = os.path.join(out_dir, f"asia_{idx:02d}_{cc}_{proto_tag}_{ip}.ovpn")
         with open(p, "w", encoding="utf-8") as f:
