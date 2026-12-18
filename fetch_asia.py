@@ -164,19 +164,19 @@ def main() -> int:
     take(live_vn, 10)
     take(buckets["sghk_udp"], 4)
     take(live_sghk_tcp, 4)
-    take(buckets["sea_udp"], 6)
+    take(buckets["sea_udp"], 10)
     take(buckets["jpkr_udp"], 6)
     take(live_sea_tcp, 6)
-    take(live_jpkr_tcp, 10)
-    if len(selected) < 28:
-        take(buckets["sea_udp"] + buckets["jpkr_udp"] + live_sea_tcp + live_jpkr_tcp, 28 - len(selected))
+    take(live_jpkr_tcp, 4)
+    if len(selected) < 20:
+        take(buckets["sea_udp"] + buckets["jpkr_udp"] + live_sea_tcp + live_jpkr_tcp, 20 - len(selected))
 
     auth_path = os.path.join(out_dir, "vpngate_auth.txt")
     with open(auth_path, "w", encoding="ascii") as af:
         af.write("vpn\nvpn\n")
     auth_line = f'auth-user-pass "{auth_path.replace(chr(92), "/")}"\n'
     saved = 0
-    for idx, (_ns, proto_i, cc, ip, _port, cfg) in enumerate(selected[:28]):
+    for idx, (_ns, proto_i, cc, ip, _port, cfg) in enumerate(selected[:24]):
         proto_tag = "udp" if proto_i == 0 else "tcp"
         p = os.path.join(out_dir, f"asia_{idx:02d}_{cc}_{proto_tag}_{ip}.ovpn")
         with open(p, "w", encoding="utf-8") as f:
