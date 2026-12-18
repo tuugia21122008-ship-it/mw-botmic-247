@@ -1480,6 +1480,7 @@ public static class MwHeadlessAiFollower {
     private static string BotUin = "";
     private static string RoomOwner = "";
     private static string RoomRid = "";
+    private static string FollowUid = "";
     private static string LastErr = "";
     private static int ReqSeq = 0;
 
@@ -1600,6 +1601,7 @@ public static class MwHeadlessAiFollower {
         lock (Sync) {
             Proc = p;
             InWriter = w;
+            FollowUid = followUid;
             ReadyFlag = false;
             LastErr = "";
         }
@@ -1629,7 +1631,7 @@ public static class MwHeadlessAiFollower {
                         evDone.Set();
                     } else if (line.StartsWith("CHAT ")) {
                         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                        if (ReadyFlag && (nowMs - ReadyAtUtcMs) >= 2500) {
+                        if (ReadyFlag && (nowMs - ReadyAtUtcMs) >= 1000) {
                             ChatQ.Enqueue(line.Substring(5).Trim());
                         }
                     } else if (line.StartsWith("STATUS ")) {
@@ -1673,7 +1675,13 @@ public static class MwHeadlessAiFollower {
         lock (Sync) {
             if (Proc == null || Proc.HasExited || !ReadyFlag || InWriter == null) return false;
             w = InWriter;
-            srcU = !string.IsNullOrEmpty(srcUinOverride) ? srcUinOverride : (!string.IsNullOrEmpty(BotUin) ? BotUin : RoomOwner);
+            long botNum = 0;
+            bool botIsSynth = (!string.IsNullOrEmpty(BotUin) && long.TryParse(BotUin, out botNum) && botNum >= 900000000L && botNum < 1000000000L);
+            srcU = !string.IsNullOrEmpty(srcUinOverride)
+                ? srcUinOverride
+                : ((!string.IsNullOrEmpty(BotUin) && !botIsSynth)
+                    ? BotUin
+                    : (!string.IsNullOrEmpty(RoomOwner) ? RoomOwner : FollowUid));
         }
         if (string.IsNullOrEmpty(srcU)) srcU = "0";
         RememberSelfSent(clean);
@@ -8652,7 +8660,7 @@ public static class MwAiChatWatchRunner {
             if ((now - kv.Value).TotalSeconds > 18.0) {
                 DateTime dummy;
                 _bridgeEchoMap.TryRemove(kv.Key, out dummy);
-            } else if (kv.Key.Length >= 4 && (k == kv.Key || k.EndsWith(" " + kv.Key, StringComparison.Ordinal) || k.Contains(kv.Key) || kv.Key.Contains(k))) {
+            } else if (kv.Key.Length >= 4 && (k == kv.Key || k.EndsWith(" " + kv.Key, StringComparison.Ordinal) || k.Contains(kv.Key) || (k.Length >= 8 && kv.Key.Contains(k)))) {
                 return true;
             }
         }
@@ -8714,7 +8722,7 @@ public static class MwAiChatWatchRunner {
                 while (_bridgeOutQueue.TryDequeue(out item)) {
                     if (item == null || string.IsNullOrEmpty(item.Item3)) continue;
                     string verb = string.IsNullOrEmpty(item.Item1) ? "BRIDGEBC" : item.Item1;
-                    string res = SendWatcherCmdCore(verb, "", item.Item2, item.Item3, 4500);
+                    string res = SendWatcherCmdCore(verb, "", item.Item2, item.Item3, 10000);
                     if (!string.IsNullOrEmpty(res) && res.Contains("\"ok\":true")) {
                         Interlocked.Increment(ref _bridgeSentOk);
                     } else {
@@ -8923,7 +8931,7 @@ public static class MwAiChatHub {
             if ((now - kv.Value).TotalSeconds > 18.0) {
                 DateTime dummy;
                 _echoMap.TryRemove(kv.Key, out dummy);
-            } else if (kv.Key.Length >= 4 && (k == kv.Key || k.EndsWith(" " + kv.Key, StringComparison.Ordinal) || k.Contains(kv.Key) || kv.Key.Contains(k))) {
+            } else if (kv.Key.Length >= 4 && (k == kv.Key || k.EndsWith(" " + kv.Key, StringComparison.Ordinal) || k.Contains(kv.Key) || (k.Length >= 8 && kv.Key.Contains(k)))) {
                 return true;
             }
         }
@@ -9164,9 +9172,24 @@ public static class MwAiChatHub {
                         Tuple<string, string, string> item;
                         while (!slot.Closed && slot.OutQ.TryDequeue(out item)) {
                             if (item == null || string.IsNullOrEmpty(item.Item3)) continue;
-                            string r = SendOnSlot(slot, item.Item1, item.Item2, item.Item3, 4500);
-                            if (!string.IsNullOrEmpty(r) && r.Contains("\"ok\":true")) Interlocked.Increment(ref slot.OutOk);
-                            else Interlocked.Increment(ref slot.OutFail);
+                            string r = SendOnSlot(slot, item.Item1, item.Item2, item.Item3, 10000);
+                            if (!string.IsNullOrEmpty(r) && r.Contains("\"ok\":true")) {
+                                Interlocked.Increment(ref slot.OutOk);
+                                string dMode = ExtractJsonStrField(r, "delivery_mode");
+                                if (string.Equals(dMode, "p2p", StringComparison.OrdinalIgnoreCase) && !string.Equals(slot.Mode, "p2p", StringComparison.OrdinalIgnoreCase)) {
+                                    slot.Mode = "p2p";
+                                    var mSrc = Regex.Match(r, "\"src_uin\"\\s*:\\s*\"?(\\d+)\"?");
+                                    if (mSrc.Success && mSrc.Groups[1].Value.Length >= 5) {
+                                        slot.SendSpoof = mSrc.Groups[1].Value;
+                                    }
+                                    _events.Enqueue(slot.Owner + "\tautofallback\tp2p:" + slot.SendSpoof);
+                                }
+                            } else {
+                                Interlocked.Increment(ref slot.OutFail);
+                                string errStr = ExtractJsonStrField(r, "error");
+                                if (string.IsNullOrEmpty(errStr)) errStr = "send_failed_or_timeout";
+                                _events.Enqueue(slot.Owner + "\tsendfail\t" + errStr);
+                            }
                             Thread.Sleep(95);
                         }
                     }
@@ -9639,7 +9662,7 @@ function Start-AiChatBridge([string]$rawTarget = "", [string]$rawModeOrFlag = ""
     $okList = New-Object System.Collections.Generic.List[string]
     $failList = New-Object System.Collections.Generic.List[string]
     foreach ($sp in $specs) {
-        $sendSp = if ($explicitSendSpoof) { $explicitSendSpoof } else { $sp.owner }
+        $sendSp = if ($explicitSendSpoof) { $explicitSendSpoof } elseif ($sp.spoof -and $sp.spoof -ne "0") { $sp.spoof } else { $sp.owner }
         $st = [MwAiChatHub]::AddRoom($cwExe, $sp.owner, $sp.spoof, $true, $sp.cands, $useMode, $sendSp, 15000)
         if (-not ($st -and ($st.StartsWith("READY ") -or $st.StartsWith("REUSED ")))) {
             Start-Sleep -Milliseconds 350
@@ -9696,7 +9719,7 @@ function Forward-LocalChatToRemoteBridge([string]$senderUin, [string]$senderNick
 
     $nowUtc = [DateTime]::UtcNow
     $normTxt = Get-GuardNormalizedText $txt
-    if (-not $normTxt) { return }
+    if (-not $normTxt) { $normTxt = $txt.ToLower() }
 
     if ($script:AiChatBridgeLocalEcho.Count -gt 120) {
         foreach ($ek in @($script:AiChatBridgeLocalEcho.Keys)) {
@@ -9705,7 +9728,7 @@ function Forward-LocalChatToRemoteBridge([string]$senderUin, [string]$senderNick
     }
     foreach ($ek in @($script:AiChatBridgeLocalEcho.Keys)) {
         if (($nowUtc - $script:AiChatBridgeLocalEcho[$ek]).TotalSeconds -le 15.0) {
-            if ($normTxt -eq $ek -or ($ek.Length -ge 6 -and $normTxt.Contains($ek))) { return }
+            if ($normTxt -eq $ek) { return }
         }
     }
 
@@ -10118,6 +10141,18 @@ function Drain-AiBridgeHealthAlerts {
                 $msg = "[THÔNG BÁO NỐI CHAT] Phòng $rLbl đã KẾT NỐI LẠI thành công."
                 $null = Send-YellowRoomChat $msg
                 Write-BridgeLog "[AI-ALERT-CHAT] RECONNECTED $ow ep=$reason"
+            }
+        } elseif ($evType -eq "autofallback") {
+            if (& $canEmit "chat|$ow|autofallback" 30.0) {
+                Write-BridgeLog "[AI-CHATBRIDGE] AUTO_FALLBACK room=$ow -> $reason"
+            }
+        } elseif ($evType -eq "sendfail") {
+            if (& $canEmit "chat|$ow|sendfail" 20.0) {
+                Write-BridgeLog "[AI-ALERT-CHAT] SEND_FAIL $ow reason=$reason"
+                if ($reason -match 'no_chat_echo_4011|room_full') {
+                    $whySend = if ($reason -match 'room_full') { "phòng Cloud đang đầy nên bot nháy chat chưa chen vào được" } else { "phòng kia chặn/bỏ qua gói tin chat ẩn (cần vào bằng bot tàng hình hoặc phòng tắt chặn)" }
+                    $null = Send-YellowRoomChat "[THÔNG BÁO NỐI CHAT] Tin gửi sang phòng $rLbl chưa hiện bên đó ($whySend)."
+                }
             }
         }
     }

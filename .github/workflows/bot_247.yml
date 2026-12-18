@@ -850,7 +850,7 @@ jobs:
                 $alines = @(Get-Content "$PWD\ai_chat_bridge.log" -Encoding UTF8 -ErrorAction SilentlyContinue)
                 if ($alines.Count -lt $printedAi) { $printedAi = 0 }
                 if ($alines.Count -gt $printedAi) {
-                  $alines[$printedAi..($alines.Count - 1)] | Where-Object { $_ -match '\[HEADLESS-AI\]|\[HEADLESS-ANTIMIC\]|\[DISCORD-NOTIFY\]|\[FIND-CONNECT\]|\[BOTLAG\]|\[XOANGUOI\]|\[NO1001-|\[MICLOCK|\[MW_SEND\]|\[BOOT-CLEAN\]|\[/AI\]|\[AI->ROOM\]|\[MAIN-ERR\]|\[FATAL-CLR\]|Starting /AI|\[\+\] /AI|\[MUSIC|\[AI-BOTMIC\]|\[AI-CHATBRIDGE\]|\[AI-MICBRIDGE\]|\[AI-SPEAK-ONLY\]|\[AI-LISTEN-ONLY\]|\[AI-MIC\+CHAT-BRIDGE\]|\[AI-CHATMA\]|\[AI-CONNECT-FULL\]|\[AI-WATCH-RESTORE\]|\[GUARD|\[LLM\]|\[SCAN_ROOMS\]|\[MICWHO\]|\[EXEC\]|\[CHAIN|\[AUTOKICK|\[MW_PROFILE|\[WEB_SEARCH\]|\[ROLE' } | ForEach-Object { Write-Host "[AI] $_" }
+                  $alines[$printedAi..($alines.Count - 1)] | Where-Object { $_ -match '\[HEADLESS-AI\]|\[HEADLESS-ANTIMIC\]|\[DISCORD-NOTIFY\]|\[FIND-CONNECT\]|\[BOTLAG\]|\[XOANGUOI\]|\[NO1001-|\[MICLOCK|\[MW_SEND\]|\[BOOT-CLEAN\]|\[/AI\]|\[AI->ROOM\]|\[MAIN-ERR\]|\[FATAL-CLR\]|Starting /AI|\[\+\] /AI|\[MUSIC|\[AI-BOTMIC\]|\[AI-CHATBRIDGE|\[AI-ALERT|\[AI-MICBRIDGE\]|\[AI-SPEAK-ONLY\]|\[AI-LISTEN-ONLY\]|\[AI-MIC\+CHAT-BRIDGE\]|\[AI-CHATMA\]|\[AI-CONNECT-FULL\]|\[AI-WATCH-RESTORE\]|\[GUARD|\[LLM\]|\[SCAN_ROOMS\]|\[MICWHO\]|\[EXEC\]|\[CHAIN|\[AUTOKICK|\[MW_PROFILE|\[WEB_SEARCH\]|\[ROLE' } | ForEach-Object { Write-Host "[AI] $_" }
                   $printedAi = $alines.Count
                 }
               }
