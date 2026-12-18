@@ -128,12 +128,12 @@ def main() -> int:
     for b in buckets.values():
         b.sort()
 
-    # Pre-check TCP candidates in parallel (~1.5s) so dead/firewalled TCP nodes (including VN TCP) are dropped before OpenVPN tries them.
+    # Pre-check TCP candidates in parallel (~2s) so dead/firewalled TCP nodes are dropped before OpenVPN tries them.
     vn_tcp = [it for it in buckets["vn"] if it[1] == 1]
-    tcp_all = vn_tcp[:10] + buckets["sghk_tcp"][:10] + buckets["jpkr_tcp"][:24] + buckets["sea_tcp"][:10]
+    tcp_all = vn_tcp[:12] + buckets["sghk_tcp"][:12] + buckets["sea_tcp"][:16] + buckets["jpkr_tcp"][:20]
     live_tcp_eps = set()
     if tcp_all:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=20) as ex:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=32) as ex:
             fmap = {ex.submit(_tcp_reachable, it[3], it[4]): (it[3], it[4]) for it in tcp_all if it[4] > 0}
             for f, ep in fmap.items():
                 try:
@@ -147,7 +147,7 @@ def main() -> int:
     live_jpkr_tcp = [it for it in buckets["jpkr_tcp"] if (it[3], it[4]) in live_tcp_eps]
     live_sea_tcp = [it for it in buckets["sea_tcp"] if (it[3], it[4]) in live_tcp_eps]
 
-    # Priority: VN -> SG/HK -> JP/KR UDP -> JP/KR live TCP -> remaining SEA (TH/TW/MY/ID).
+    # Priority: VN -> SG/HK -> SEA UDP (TH/ID/MY/TW) -> JP/KR UDP -> SEA TCP -> JP/KR live TCP.
     selected = []
     seen_ip = set()
     def take(lst, limit):
@@ -164,19 +164,19 @@ def main() -> int:
     take(live_vn, 10)
     take(buckets["sghk_udp"], 4)
     take(live_sghk_tcp, 4)
+    take(buckets["sea_udp"], 6)
     take(buckets["jpkr_udp"], 6)
+    take(live_sea_tcp, 6)
     take(live_jpkr_tcp, 10)
-    take(buckets["sea_udp"], 3)
-    take(live_sea_tcp, 4)
-    if len(selected) < 24:
-        take(buckets["jpkr_udp"] + live_jpkr_tcp + buckets["sea_udp"] + live_sea_tcp, 24 - len(selected))
+    if len(selected) < 28:
+        take(buckets["sea_udp"] + buckets["jpkr_udp"] + live_sea_tcp + live_jpkr_tcp, 28 - len(selected))
 
     auth_path = os.path.join(out_dir, "vpngate_auth.txt")
     with open(auth_path, "w", encoding="ascii") as af:
         af.write("vpn\nvpn\n")
     auth_line = f'auth-user-pass "{auth_path.replace(chr(92), "/")}"\n'
     saved = 0
-    for idx, (_ns, proto_i, cc, ip, _port, cfg) in enumerate(selected[:24]):
+    for idx, (_ns, proto_i, cc, ip, _port, cfg) in enumerate(selected[:28]):
         proto_tag = "udp" if proto_i == 0 else "tcp"
         p = os.path.join(out_dir, f"asia_{idx:02d}_{cc}_{proto_tag}_{ip}.ovpn")
         with open(p, "w", encoding="utf-8") as f:
