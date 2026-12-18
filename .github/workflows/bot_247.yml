@@ -715,6 +715,7 @@ jobs:
           $ovpnExe = Get-ChildItem "C:\Program Files\OpenVPN\bin\openvpn.exe","C:\Program Files (x86)\OpenVPN\bin\openvpn.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
           $subnets = @("43.0.0.0","47.52.0.0","47.74.0.0","47.75.0.0","47.89.0.0","47.90.0.0","47.91.0.0","47.106.0.0","47.252.0.0","49.51.0.0","101.32.0.0","119.8.0.0","119.28.0.0","124.156.0.0","124.243.0.0","128.1.45.0","129.226.0.0","150.109.0.0","155.102.59.0","156.59.130.0","162.62.0.0","164.52.1.0","170.106.0.0")
           $script:badVpnUntil = @{}
+          $script:permBadVpnIps = New-Object System.Collections.Generic.HashSet[string]
           $initNowUnix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
           if (Test-Path "$env:RUNNER_TEMP\failed_vpn_ips.txt") {
             Get-Content "$env:RUNNER_TEMP\failed_vpn_ips.txt" -ErrorAction SilentlyContinue | ForEach-Object {
@@ -741,8 +742,11 @@ jobs:
             }
             $expiredIps = @($script:badVpnUntil.Keys | Where-Object { $script:badVpnUntil[$_] -le $nowUnix })
             foreach ($eip in $expiredIps) { $script:badVpnUntil.Remove($eip) }
-            $skipIps = @($script:badVpnUntil.Keys)
-            Write-Host "[vpn-watchdog] Reconnecting Asia Split-Tunnel OpenVPN (cooldown=$($skipIps.Count) IPs)..."
+            $skipSet = New-Object System.Collections.Generic.HashSet[string]
+            foreach ($k in $script:badVpnUntil.Keys) { [void]$skipSet.Add($k) }
+            foreach ($pk in $script:permBadVpnIps) { [void]$skipSet.Add($pk) }
+            $skipIps = @($skipSet)
+            Write-Host "[vpn-watchdog] Reconnecting Asia Split-Tunnel OpenVPN (cooldown=$($script:badVpnUntil.Count) perm=$($script:permBadVpnIps.Count) IPs)..."
             Get-Process -Name openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
             $ovpnDir = "$env:RUNNER_TEMP\ovpn_asia"
@@ -815,8 +819,12 @@ jobs:
                 if (Test-Path $logFile) {
                   $tailText = (Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue) -join "`n"
                   Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
-                  if ($isSecret -and $tailText -match "AUTH_FAILED") {
-                    $script:secretAuthFailedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                  if ($tailText -match "AUTH_FAILED") {
+                    if ($isSecret) {
+                      $script:secretAuthFailedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                    } elseif ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
+                      [void]$script:permBadVpnIps.Add($Matches[1])
+                    }
                     $authFailedNow = $true
                   }
                 }
@@ -854,7 +862,7 @@ jobs:
           }
           if (-not $preProbeOk) {
             Write-Host "[vpn-watchdog] Pre-launch check failed (ovpnAlive=$preOvpnAlive); reconnecting Asia VPN while mw_bot.exe is already online..."
-            Reconnect-AsiaVpn | Out-Null
+            Reconnect-AsiaVpn
           }
           $deadline = (Get-Date).AddSeconds(19800)
           $printedVb = 0
@@ -894,7 +902,7 @@ jobs:
               $ovpnAlive = @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count -gt 0
               if (-not $ovpnAlive) {
                 $vpnFailStreak = 0
-                Reconnect-AsiaVpn | Out-Null
+                Reconnect-AsiaVpn
               } else {
                 python "$PWD\raknet_probe.py" *> $null
                 if ($LASTEXITCODE -eq 0) {
@@ -903,7 +911,7 @@ jobs:
                   $vpnFailStreak++
                   if ($vpnFailStreak -ge 2) {
                     $vpnFailStreak = 0
-                    Reconnect-AsiaVpn | Out-Null
+                    Reconnect-AsiaVpn
                   }
                 }
               }
