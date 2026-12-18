@@ -656,6 +656,11 @@ jobs:
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
         env:
+          SNAP_ROOM_UID: ${{ inputs.room_uid || vars.MW_AUTO_BOTMIC_UID || '' }}
+          SNAP_LAG_B64: ${{ inputs.lag_b64 || '' }}
+          SNAP_XOA_B64: ${{ inputs.xoa_b64 || '' }}
+          SNAP_PERM_B64: ${{ inputs.perm_b64 || '' }}
+          SNAP_MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
           MW_AUTO_BOTLAG_UID: ${{ inputs.lag_uid || vars.MW_AUTO_BOTLAG_UID || '' }}
           MW_AUTO_BOTLAG_MODE: ${{ inputs.lag_mode || vars.MW_AUTO_BOTLAG_MODE || 'single' }}
           MW_AUTO_BOTLAG_CH: ${{ inputs.lag_ch || '' }}
@@ -868,35 +873,93 @@ jobs:
               if ($p.HasExited) {
                 $botRestartCount++
                 $backoffSec = [Math]::Min(30, 5 * $botRestartCount)
-                Write-Host "[!] mw_bot.exe exited early (code=$($p.ExitCode), restart #$botRestartCount), cleaning orphans and restarting in ${backoffSec}s..."
-                if (Test-Path "$PWD\bot_run.log") { Get-Content "$PWD\bot_run.log" -Tail 20 -ErrorAction SilentlyContinue }
-                Stop-Process -Name mw_voice -Force -ErrorAction SilentlyContinue
-                Start-Sleep -Seconds $backoffSec
-                $p = Start-Process -FilePath "$PWD\mw_bot.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
-              } else {
-                if ($botRestartCount -gt 0 -and ($loopTick % 12) -eq 0) { $botRestartCount = 0 }
-              }
-              if ($null -ne $pAi -and $pAi.HasExited) {
-                $aiRestartCount++
-                $aiBackoff = [Math]::Min(30, 5 * $aiRestartCount)
-                Write-Host "[!] mw_ai_chat_bridge.ps1 exited early (code=$($pAi.ExitCode), restart #$aiRestartCount), restarting in ${aiBackoff}s..."
-                Stop-Process -Name mw_chatwatch, mw_voice_relay -Force -ErrorAction SilentlyContinue
-                Start-Sleep -Seconds $aiBackoff
-                $pAi = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile","-ExecutionPolicy","Bypass","-File","$PWD\mw_ai_chat_bridge.ps1","-HeadlessOnly","-FollowUid",$aiFollowUid) -WorkingDirectory "$PWD" -PassThru -NoNewWindow
-              } elseif ($null -ne $pAi) {
-                if ($aiRestartCount -gt 0 -and ($loopTick % 12) -eq 0) { $aiRestartCount = 0 }
-              }
-            } catch {
-              Write-Host "[supervisor] non-fatal loop error: $_"
+              Write-Host "[!] mw_bot.exe exited early (code=$($p.ExitCode), restart #$botRestartCount), cleaning orphans and restarting in ${backoffSec}s..."
+              if (Test-Path "$PWD\bot_run.log") { Get-Content "$PWD\bot_run.log" -Tail 20 -ErrorAction SilentlyContinue }
+              Stop-Process -Name mw_voice -Force -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds $backoffSec
+              $p = Start-Process -FilePath "$PWD\mw_bot.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+            } else {
+              if ($botRestartCount -gt 0 -and ($loopTick % 12) -eq 0) { $botRestartCount = 0 }
             }
-            Start-Sleep -Seconds 15
+            if ($null -ne $pAi -and $pAi.HasExited) {
+              $aiRestartCount++
+              $aiBackoff = [Math]::Min(30, 5 * $aiRestartCount)
+              Write-Host "[!] mw_ai_chat_bridge.ps1 exited early (code=$($pAi.ExitCode), restart #$aiRestartCount), restarting in ${aiBackoff}s..."
+              Stop-Process -Name mw_chatwatch, mw_voice_relay -Force -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds $aiBackoff
+              $pAi = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile","-ExecutionPolicy","Bypass","-File","$PWD\mw_ai_chat_bridge.ps1","-HeadlessOnly","-FollowUid",$aiFollowUid) -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+            } elseif ($null -ne $pAi) {
+              if ($aiRestartCount -gt 0 -and ($loopTick % 12) -eq 0) { $aiRestartCount = 0 }
+            }
+            if (($loopTick % 4) -eq 0) {
+              try {
+                $curSnap = [ordered]@{
+                  room_uid     = "$env:SNAP_ROOM_UID"
+                  lag_uid      = "$env:MW_AUTO_BOTLAG_UID"
+                  lag_mode     = "$env:MW_AUTO_BOTLAG_MODE"
+                  lag_ch       = "$env:MW_AUTO_BOTLAG_CH"
+                  lag_hits     = "$env:MW_AUTO_BOTLAG_HITS"
+                  lag_b64      = "$env:SNAP_LAG_B64"
+                  xoa_b64      = "$env:SNAP_XOA_B64"
+                  perm_b64     = "$env:SNAP_PERM_B64"
+                  mapguard_b64 = "$env:SNAP_MAPGUARD_B64"
+                }
+                if (Test-Path "$PWD\mw_botlag_state.json") {
+                  $st = Get-Content "$PWD\mw_botlag_state.json" -Raw | ConvertFrom-Json
+                  if ($st.active -eq $true -and -not [string]::IsNullOrWhiteSpace($st.targets)) {
+                    $curSnap.lag_uid = "$($st.targets)"
+                    if (-not [string]::IsNullOrWhiteSpace($st.mode)) { $curSnap.lag_mode = "$($st.mode)" }
+                    if (-not [string]::IsNullOrWhiteSpace($st.channel_id)) { $curSnap.lag_ch = "$($st.channel_id)" }
+                    if ($null -ne $st.hit_count) { $curSnap.lag_hits = "$($st.hit_count)" }
+                    $curSnap.lag_b64 = [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$PWD\mw_botlag_state.json"))
+                  } elseif ($st.active -eq $false) {
+                    $curSnap.lag_uid = ""; $curSnap.lag_ch = ""; $curSnap.lag_hits = "0"; $curSnap.lag_b64 = ""
+                  }
+                }
+                if (Test-Path "$PWD\mw_xoanguoi_state.json") {
+                  $xst = Get-Content "$PWD\mw_xoanguoi_state.json" -Raw | ConvertFrom-Json
+                  if ($xst.active -eq $true -and -not [string]::IsNullOrWhiteSpace($xst.targets)) {
+                    $curSnap.xoa_b64 = [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$PWD\mw_xoanguoi_state.json"))
+                  } elseif ($xst.active -eq $false) {
+                    $curSnap.xoa_b64 = ""
+                  }
+                }
+                if (Test-Path "$PWD\mw_permissions.json") {
+                  git diff --quiet -- mw_permissions.json 2>$null
+                  if ($LASTEXITCODE -ne 0) {
+                    $curSnap.perm_b64 = [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$PWD\mw_permissions.json"))
+                  } else {
+                    $curSnap.perm_b64 = ""
+                  }
+                }
+                if (Test-Path "$PWD\mw_antibotmic_maps.json") {
+                  $curSnap.mapguard_b64 = [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$PWD\mw_antibotmic_maps.json"))
+                }
+                [System.IO.File]::WriteAllText("$env:RUNNER_TEMP\bot_state_snapshot.json", ($curSnap | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+              } catch {}
+            }
+          } catch {
+            Write-Host "[supervisor] non-fatal loop error: $_"
           }
-          Write-Host "[*] 5h30m cycle complete, stopping mw_bot.exe and Headless /AI cleanly..."
-          "stop" | Out-File -FilePath "$PWD\mw_voice_bridge.stop" -Encoding ascii
-          Start-Sleep -Seconds 2
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          if ($null -ne $pAi) { Stop-Process -Id $pAi.Id -Force -ErrorAction SilentlyContinue }
-          Stop-Process -Name mw_voice, mw_voice_relay, mw_chatwatch -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 15
+        }
+        Write-Host "[*] 5h30m cycle complete, stopping mw_bot.exe and Headless /AI cleanly..."
+        "stop" | Out-File -FilePath "$PWD\mw_voice_bridge.stop" -Encoding ascii
+        Start-Sleep -Seconds 2
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        if ($null -ne $pAi) { Stop-Process -Id $pAi.Id -Force -ErrorAction SilentlyContinue }
+        Stop-Process -Name mw_voice, mw_voice_relay, mw_chatwatch -Force -ErrorAction SilentlyContinue
+
+      - name: Persist updated state snapshot for recovery & watchdog
+        if: always() && steps.guard.outputs.skip != 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: bot-state-snapshot
+          path: ${{ runner.temp }}/bot_state_snapshot.json
+          retention-days: 3
+          if-no-files-found: ignore
+          overwrite: true
 
       - name: Self-trigger next 5h30m cycle
         if: always() && steps.guard.outputs.skip != 'true' && cancelled() == false
@@ -1024,7 +1087,7 @@ jobs:
           FWD_MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
         run: |
           python3 - <<'PY'
-          import datetime, json, os, subprocess, sys, time
+          import datetime, io, json, os, subprocess, sys, time, zipfile
 
           repo = os.environ["GH_REPO"]
           cur_id = int(os.environ["CUR_RUN_ID"])
@@ -1095,6 +1158,26 @@ jobs:
               "perm_b64": os.environ.get("FWD_PERM_B64", "").strip(),
               "mapguard_b64": os.environ.get("FWD_MAPGUARD_B64", "").strip(),
           }
+          try:
+              ar = run_cmd([
+                  "gh", "api", f"repos/{repo}/actions/artifacts?name=bot-state-snapshot&per_page=10",
+                  "--jq", '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[0].id // ""'
+              ])
+              art_id = (ar.stdout or "").strip()
+              if art_id.isdigit():
+                  zr = subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{art_id}/zip"], capture_output=True)
+                  if zr.returncode == 0 and zr.stdout:
+                      with zipfile.ZipFile(io.BytesIO(zr.stdout)) as zf:
+                          for name in zf.namelist():
+                              if name.endswith(".json"):
+                                  snap = json.loads(zf.read(name).decode("utf-8"))
+                                  for k in fwd.keys():
+                                      if k in snap and snap[k] is not None:
+                                          fwd[k] = str(snap[k]).strip()
+                                  print(f"Loaded latest bot-state-snapshot artifact {art_id} for recovery.")
+                                  break
+          except Exception as exc:
+              print(f"Snapshot read in recovery skipped ({exc}); using workflow inputs.")
           if fwd["room_uid"]:
               cmd.extend(["-f", f"room_uid={fwd['room_uid']}"])
           if fwd["lag_uid"]:
