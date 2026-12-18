@@ -486,6 +486,8 @@ jobs:
         if: steps.guard.outputs.skip != 'true'
         shell: pwsh
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
           MW_POOL_KEY: ${{ secrets.MW_POOL_KEY }}
           MW_BOT_POOL_JSON: ${{ secrets.MW_BOT_POOL_JSON }}
@@ -499,6 +501,40 @@ jobs:
           XOA_B64: ${{ inputs.xoa_b64 || '' }}
           MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
         run: |
+          if ([string]::IsNullOrWhiteSpace($env:AUTO_ROOM_UID) -and [string]::IsNullOrWhiteSpace($env:SNAP_LAG_UID) -and [string]::IsNullOrWhiteSpace($env:LAG_B64) -and [string]::IsNullOrWhiteSpace($env:XOA_B64) -and [string]::IsNullOrWhiteSpace($env:PERM_B64) -and [string]::IsNullOrWhiteSpace($env:MAPGUARD_B64)) {
+            try {
+              $runsJson = gh api "repos/$($env:GH_REPO)/actions/workflows/bot_247.yml/runs?per_page=10"
+              $runs = ($runsJson | ConvertFrom-Json).workflow_runs | Where-Object { $_.id -ne [int64]$env:GITHUB_RUN_ID -and $_.status -eq 'completed' }
+              foreach ($r in $runs) {
+                $artsJson = gh api "repos/$($env:GH_REPO)/actions/runs/$($r.id)/artifacts"
+                $snapArt = ($artsJson | ConvertFrom-Json).artifacts | Where-Object { $_.name -eq 'bot-state-snapshot' -and -not $_.expired } | Select-Object -First 1
+                if ($snapArt) {
+                  $tmpSnapDir = "$env:RUNNER_TEMP\prev_snap_$($r.id)"
+                  Remove-Item -Recurse -Force $tmpSnapDir -ErrorAction SilentlyContinue
+                  gh run download "$($r.id)" --repo "$($env:GH_REPO)" -n bot-state-snapshot -D $tmpSnapDir 2>$null
+                  $snapFile = Join-Path $tmpSnapDir "bot_state_snapshot.json"
+                  if (Test-Path $snapFile) {
+                    $ps = Get-Content $snapFile -Raw | ConvertFrom-Json
+                    if (-not [string]::IsNullOrWhiteSpace($ps.room_uid) -or -not [string]::IsNullOrWhiteSpace($ps.lag_uid) -or -not [string]::IsNullOrWhiteSpace($ps.lag_b64) -or -not [string]::IsNullOrWhiteSpace($ps.xoa_b64) -or -not [string]::IsNullOrWhiteSpace($ps.perm_b64) -or -not [string]::IsNullOrWhiteSpace($ps.mapguard_b64)) {
+                      if (-not [string]::IsNullOrWhiteSpace($ps.room_uid)) { $env:AUTO_ROOM_UID = "$($ps.room_uid)" }
+                      if (-not [string]::IsNullOrWhiteSpace($ps.lag_uid)) { $env:SNAP_LAG_UID = "$($ps.lag_uid)" }
+                      if (-not [string]::IsNullOrWhiteSpace($ps.lag_mode)) { $env:SNAP_LAG_MODE = "$($ps.lag_mode)" }
+                      if (-not [string]::IsNullOrWhiteSpace($ps.lag_ch)) { $env:SNAP_LAG_CH = "$($ps.lag_ch)" }
+                      if (-not [string]::IsNullOrWhiteSpace($ps.lag_hits)) { $env:SNAP_LAG_HITS = "$($ps.lag_hits)" }
+                      if (-not [string]::IsNullOrWhiteSpace($ps.lag_b64)) { $env:LAG_B64 = "$($ps.lag_b64)" }
+                      if (-not [string]::IsNullOrWhiteSpace($ps.xoa_b64)) { $env:XOA_B64 = "$($ps.xoa_b64)" }
+                      if (-not [string]::IsNullOrWhiteSpace($ps.perm_b64)) { $env:PERM_B64 = "$($ps.perm_b64)" }
+                      if (-not [string]::IsNullOrWhiteSpace($ps.mapguard_b64)) { $env:MAPGUARD_B64 = "$($ps.mapguard_b64)" }
+                      Write-Host "[+] Auto-recovered non-empty bot-state-snapshot from run $($r.id) (blank dispatch protection)"
+                      break
+                    }
+                  }
+                }
+              }
+            } catch {
+              Write-Host "[!] Auto-recover snapshot skipped: $_"
+            }
+          }
           if ([string]::IsNullOrWhiteSpace($env:DISCORD_TOKEN)) {
             throw "Missing GitHub Secret: DISCORD_TOKEN"
           }
