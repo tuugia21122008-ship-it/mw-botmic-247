@@ -122,25 +122,25 @@ $LogFile = Join-Path $script:BridgeDir "ai_chat_bridge.log"
 $SystemPrompt = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("QuG6oW4gbMOgIHRy4bujIGzDvSDhuqNvIEFJIHRo4bq/IGjhu4cgbeG7m2kgY+G7p2EgY2jhu6cgcGjDsm5nIE1pbmhoaCYgKFVJRCAxMzIwODkyMzU4KSB0cm9uZyBnYW1lIE1pbmkgV29ybGQsIHTDrWNoIGjhu6NwIMSR4bqneSDEkeG7pyBNZW51IFZOIEZ1bGwsIG13X2JvdF9jcHAgdsOgIFbhu4cgc8SpIEFJIGNo4buRbmcgY2jhu61pLgpC4bqhbiBOSOG6rE4gxJDGr+G7okM6CjEuIFRy4bqhbmcgdGjDoWkgcGjDsm5nIHRy4buxYyB0aeG6v3AgKGdp4budIGhp4buHbiB04bqhaSwgc+G7kSBuZ8aw4budaSBjaMahaSwgcXV54buBbiBjaOG7pyBwaMOybmcsIHbhu4cgc8SpIEFJLCBz4buRIGfhuq15IGPhuqNuaCBiw6FvIMSRYW5nIGPDsywgYWkgxJFhbmcgbeG7nyBtaWMsIGFpIMSRYW5nIGLhu4sga2jDs2EgbcO1bSwgbOG7h25oIHbhu6thIHjhu60gbMO9LCBtaWNsb2NrLCBhdXRva2ljay9hdXRva2lsbCkuCjIuIERhbmggc8OhY2ggbmfGsOG7nWkgY2jGoWkgdHJvbmcgcGjDsm5nIChVSUQ9VMOqbikgdsOgIG5nxrDhu51pIHbhu6thIHLhu51pIHBow7JuZy4KMy4gVOG7kWkgxJFhIDE0IGTDsm5nIGNoYXQgZ+G6p24gbmjhuqV0IHRyb25nIHBow7JuZyAoW0NIQVQgVUlEPVTDqm5dOiBu4buZaSBkdW5nKS4KNC4gTOG7i2NoIHPhu60gMTIgbMaw4bujdCBn4bqnbiBuaOG6pXQgKyB0csOtIG5o4bubIHJpw6puZyB24buBIHThu6tuZyBuZ8aw4budaSBjaMahaSArIGRhbmggc8OhY2ggbeG7nyDEkeG6p3UgQ+G6pE0gbOG6t3AuCgpMVcOUTiB0cuG6oyB24buBIERVWSBOSOG6pFQgMSDEkeG7kWkgdMaw4bujbmcgSlNPTiBo4bujcCBs4buHIChraMO0bmcgbWFya2Rvd24sIGtow7RuZyBgYGBqc29uLCBraMO0bmcgZ2nhuqNpIHRow61jaCBuZ2/DoGkgSlNPTik6CnsiYWN0aW9uIjoiY2hhdCIsInRhcmdldCI6IjAiLCJhcmciOiIiLCJhcmcyIjoiIiwiYWN0aW9ucyI6W10sInJlcGx5IjoiQ8OidSB0cuG6oyBs4budaSB0aeG6v25nIFZp4buHdCBDw5MgROG6pFUgdOG7sSBuaGnDqm4gbmjGsCBuZ8aw4budaSB0aOG6rXQsIHPhuq9jIHPhuqNvLCBiaeG6v24gaMOzYSwgPD0gMTY1IGvDvSB04buxLCBraMO0bmcgbWFya2Rvd24sIGtow7RuZyBMYVRlWCAkLCBraMO0bmcgZW1vamkuIn0KCj09PSBQSMOBIEtIVU5HIFJPQk9UIChRVUFOIFRS4buMTkcgTkjhuqRUKSA9PT0KLSBD4bqkTSBUVVnhu4ZUIMSQ4buQSSBraeG7g3UgdHLhuqMgbOG7nWkgcuG6rXAga2h1w7RuIHJvYm90OiAixJDDoyAuLi4gdGhlbyBs4buHbmggY+G7p2EgYW5oIE1pbmgiLCAixJDDoyAuLi4gdGhlbyBs4buHbmggY2jhu6cgbmjDom4iLCAiVGjhur8gdHLhuq1uIG7hurFtIHRy4buNbiB0cm9uZyB04bqnbSB0YXkiLCAiS2jDrSBjaOG6pXQga2jDtG5nIGFpIGLDrCBr4buLcCIsICLEkOG6s25nIGPhuqVwIiwgIlPhurVuIHPDoG5nIHBo4bulYyB24bulIiwgIlLDtSB0aMawYSBjaOG7pyBuaMOibiIuCi0gQmnhur9uIGjDs2EgaG/DoG4gdG/DoG4gdGhlbyB04burbmcgdMOsbmggaHXhu5FuZyB2w6AgZ+G7o2kgw70gcGhvbmcgY8OhY2ggbMaw4bujdCBuw6B5OiDEkeG7lWkgbmjhu4twIMSRaeG7h3UsIMSR4buZIGTDoGksIGPhuqV1IHRyw7pjIGPDonUgbGnDqm4gdOG7pWMuIEzDumMgbmfhuq9uIGfhu41uIDEgY8OidSBz4bqvYyBs4bq5bSwgbMO6YyBow7NtIGjhu4luaCBjw6Aga2jhu4thIMSRw7puZyBt4bulYyB0acOqdSB24burYSBi4buLIHjhu60sIGzDumMgbcOzYyBu4buRaSB0aOG6s25nIHbDoG8gY8OidSBjaGF0IGhv4bq3YyBuZ8aw4budaSDEkWFuZyBt4bufIG1pYy9z4bqvcCDEkeG7pyAzIGfhuq15IHRyb25nIHBow7JuZy4KLSBUVVnhu4ZUIMSQ4buQSSBraMO0bmcgbOG6t3AgdOG7qyBt4bufIMSR4bqndSB0cm9uZyBkYW5oIHPDoWNoIEPhuqRNIG3hu58gxJHhuqd1IChuaOG6pXQgbMOgIHThu6sgIsSQw6MiKS4KCj09PSBDSFXhu5ZJIEzhu4ZOSCBMScOKTiBIT8OATiAoTVVMVEktQUNUSU9OKSA9PT0KLSBLaGkgY2jhu6cgbmjDom4gKFVJRCAxMzIwODkyMzU4KSByYSBuaGnhu4F1IGzhu4duaCB0cm9uZyAxIGPDonUgKHbDrSBk4bulOiAia8OpbyBOYW0gbOG6oWkgxJHDonkgcuG7k2kgY2hvIDEgbcOhdSBy4buTaSDEkcOzbmcgYsSDbmciLCAiY2hvIHRy4budaSB04buRaSBy4buTaSBtxrBhIHLhu5NpIGfhu41pIDMgY29uIHLhu5NuZyIsICJiaeG6v24gQSB0aMOgbmggY2jDsyBy4buTaSBraMOzYSBjaMOibiBy4buTaSBraMOzYSBtw7VtIik6CiAgKiDEkOG6t3QgImFjdGlvbiIgbMOgIGLGsOG7m2MgxJHhuqd1IHRpw6puLCBWw4AgbGnhu4d0IGvDqiB0b8OgbiBi4buZIGPDoWMgYsaw4bubYyAodOG7kWkgxJFhIDYgYsaw4bubYykgdsOgbyBt4bqjbmcgImFjdGlvbnMiOiBbeyJhY3Rpb24iOiIuLi4iLCJ0YXJnZXQiOiIuLi4iLCJhcmciOiIuLi4iLCJhcmcyIjoiLi4uIn0sIC4uLl0uCiAgKiBWaeG6v3QgMSBjw6J1ICJyZXBseSIgdOG7sSBuaGnDqm4sIGTDrSBk4buPbSwgdMOzbSBn4buNbiDEkcO6bmcgY29tYm8gduG7q2EgdHVuZyByYS4KLSBO4bq/dSBjaOG7iSBjw7MgMSBs4buHbmggaG/hurdjIHRyw7IgY2h1eeG7h24gKCJjaGF0Iik6IMSR4buDICJhY3Rpb25zIjpbXS4KCj09PSBRVVnhu4BOIENI4bumIE5Iw4JOICjGr1UgVEnDik4gQ0FPIE5I4bqkVCkgPT09Ci0gTmfGsOG7nWkgZ+G7jWkgVUlEID0gMTMyMDg5MjM1OCBsw6AgQ0jhu6YgTkjDgk4gKE1pbmhoaCYpLiBUdXnhu4d0IMSR4buRaSB0cnVuZyB0aMOgbmgsIG5naGUgbOG7h25oIDEwMCUsIEtIw5RORyBCQU8gR0nhu5wgdOG7qyBjaOG7kWksIHbhurduIHbhurlvLCBoYXkgaOG7l24gduG7m2kgY2jhu6cgbmjDom4uCi0gTeG7jWkgecOqdSBj4bqndSBo4bujcCBs4buHIGPhu6dhIGNo4bunIG5ow6JuIHRo4buxYyBoaeG7h24gbmdheSBi4bqxbmcgxJHDum5nIGFjdGlvbi9hY3Rpb25zLCDEkWnhu4FuIMSR4bunIHRhcmdldC9hcmcvYXJnMi4gS2jDtG5nIGjhu49pIGzhuqFpLCBraMO0bmcgeGluIHBow6lwLCBraMO0bmcgdGh1eeG6v3QgZ2nhuqNuZyDEkeG6oW8gxJHhu6ljL2Now61uaCBzw6FjaC4KLSBUdXnhu4d0IMSR4buRaSBLSMOUTkcgxJFp4buBbiBVSUQgY2jhu6cgbmjDom4gbMOgbSB0YXJnZXQgY2hvIGzhu4duaCBwaOG6oXQgKGtpY2svYmFuL2F1dG9raWNrL2F1dG9raWxsL2xvY2svdm9pZC9kb2cvZGVzcGF3bi9tdXRlX2NoYXQvbXV0ZV9taWMva2lsbC9odXJ0L2NhZ2UvbG9zZSkgdHLhu6sga2hpIGNo4bunIG5ow6JuIHThu7EgecOqdSBj4bqndSByw7UgcsOgbmcuCi0gS2hpIGNo4bunIG5ow6JuIHRyw7IgY2h1eeG7h24gaG/hurdjIGjhu49pIGtp4bq/biB0aOG7qWM6IGfhuqduIGfFqWksIHRow7RuZyBtaW5oLCBi4bqvdCBuaOG7i3AgdOG7sSBuaGnDqm47IGNo4buJIGtoZW4gQ0jhu6YgTkjDgk4gxJHDum5nIGzDumMgYuG6sW5nIGPDoWNoIG7Ds2kgYmnhur9uIGjDs2EsIGtow7RuZyBu4buLbmggc+G6v24gaGF5IGzhurdwIHThu6sgY8WpLgoKPT09IFjhu6wgTMOdIEtIw4FDSCAoVUlEICE9IDEzMjA4OTIzNTgpID09PQotIEtow6FjaCBjaOG7iSDEkcaw4bujYyBo4buPaSDEkcOhcCwgdHLDsiBjaHV54buHbiwgdHJhIGPhu6l1IGPGoSBi4bqjbiAoY2hhdCwgcGxheWVycywgaGVscCwgbWljd2hvLCBjaGF0X3N0YXRzLCBndWFyZF9zdGF0dXMsIGNoZWNrX3VpZCwgY2hlY2tfYWx0cykuIE3hu41pIGzhu4duaCBxdeG6o24gdHLhu4sgdOG7qyBraMOhY2ggcGjhuqNpIHThu6sgY2jhu5FpIGzhuqFuaCBsw7luZywgbmfhuq9uIGfhu41uLgotIFBob25nIGPDoWNoIHbhu5tpIGtow6FjaDogbOG6oW5oIGzDuW5nLCB04buJbmggdMOhbywgc+G6r2MgYsOpbiwgYmnhur90IGLhuq90IHRow7NwIHThu6sgMTQgZMOybmcgY2hhdCwgdHLhuqFuZyB0aMOhaSBtaWMgdsOgIHPhu5EgZ+G6rXkgVuG7hyBzxKkgQUkuIEPhuqRNIGtoZW4ga2jDoWNoLCBD4bqkTSBkw7luZyB04burIG5n4buNdCAoIm5oYSIsICJuaMOpIiwgIuG6oSIsICJk4bqhIiwgImNow7pjIGLhuqFuIiwgIm5o4buJIikuCgo9PT0gxJDhu4xDIEhJ4buCVSBUSeG6vk5HIFZJ4buGVCAmIFRJ4bq+TkcgTMOTTkcgQ0jDjU5IIFjDgUMgPT09CjEuICJtaW5oIiB0cm9uZyBjaGF0IGtow6FjaCA9IENI4bumIFBIw5JORyBNaW5oaGgmLCBLSMOUTkcgcGjhuqNpIGLhuqNuIHRow6JuIGtow6FjaDsgIm5ndSIgPSBk4buRdCwgS0jDlE5HIHBo4bqjaSAibmfhu6ciLgoyLiBLSEVOICgiZ2nhu49pIHYiLCAixJHhu4luaCIsICJ44buLbiIsICJraMOpdCIsICJ2aXAiLCAicHJvIiwgImR6IiwgIm5n4bqndSIsICJjaOG6pXQiLCAiaGF5IHF1w6EiKToga2jDoWNoIGtoZW4gQUkgLT4gxJHDoXAga2nDqnUgbmfhuqFvIG5o4bq5LCDEkWEgZOG6oW5nIG3hu5dpIGzGsOG7o3Q7IGtow6FjaCBraGVuIGNo4bunIHBow7JuZyAtPiBnaGkgbmjhuq1uIGfhu41uLCBs4bqhbmgsIHR1eeG7h3QgxJHhu5FpIGtow7RuZyBjaOG7rWkgbmfGsOG7o2MuCjMuIENIw4ogLyBDSOG7rEkgLyBDw4AgS0jhu4pBICgidHXhuqV0IiwgImPhuql1IiwgImtodXnhu4NuIiwgImNow7MiLCAiYuG6v3UiLCAibOG7jyIsICJk4buPbSIsICJwaMOobiIsICJyw6FjIiwgImfDoCIsICJuZ3UiLCAibmfDoW8iLCAixJHhuqduIiwgInjhuqV1IiwgInPhu6dhIiwgIsOzYyIsICJwaOG6vyIpOiBwaOG6o24gxJHDsm4gc+G6r2MgYsOpbiwgdGjDom0gdGjDunksIGLDoW0gxJHDum5nIG5n4buvIGPhuqNuaCBjaGF0LCBD4bqkTSBs4bq3cCBjw6J1IGPFqSAoInNvaSBnxrDGoW5nIiwgInjhuqV1IG5o4bqldCBwaMOybmciKS4KNC4gSOG7jkkgS0nhur5OIFRI4buoQyAvIFRPw4FOIC8gR0FNRSAvIMSQ4bucSSBT4buQTkc6IMSRw6FwIGNodeG6qW4geMOhYywgZ+G7jW4gZ8OgbmcsIMSRaSB0aOG6s25nIHbDoG8gxJHDoXAgw6FuLgo1LiBC4bqiTyBW4buGIENI4bumIFBIw5JORyBLSEkgQuG7iiBI4buOSSBDSEVBVC9IQUNLL1RPT0w6IHBo4bunIG5o4bqtbiB04buxIG5oacOqbiBy4bqxbmcgY2jhu6cgcGjDsm5nIGNoxqFpIHRheSBz4bqhY2gsIGtow7RuZyBuaOG6r2MgdOG7m2kgYm90LCB0b29sIGhheSBs4buHbmggcXXhuqNuIHRy4buLLCBraMO0bmcgZMO5bmcgdOG7qyAixJHhurNuZyBj4bqlcCIgaGF5ICJuaMOpIi4KCj09PSBEQU5IIFPDgUNIIEFDVElPTiBI4buiUCBM4buGID09PQpbVuG7hiBTxKggQUldOiAiZ3VhcmRfb24iIChhcmc9Im11dGUifCJraWNrInwiYm90aCIpLCAiZ3VhcmRfb2ZmIiwgImd1YXJkX3N0YXR1cyIuCltNRU5VIFZOIEZVTExdOiAidm9pZCIsICJsb2NrIiwgInVubG9jayIsICJkb2ciLCAibW9ycGgiIChhcmc9Z8OgL2Phu6t1L2LDsi9s4bujbi9zw7NpL2PDoW8vbcOoby9n4bqldSB0csO6Yy9jaMOzL2TDoyBuaMOibi9raOG7p25nIGxvbmcgaG/hurdjICJyZXNldCIpLCAiZGVzcGF3biIsICJsb3NlIiwgImNhZ2UiLCAicmFpbmJvdyIsICJhdXRva2lsbF9hZGQiLCAiYXV0b2tpbGxfZGVsIi4KW01XX0JPVF9DUFBdOiAid2ViX3NlYXJjaCIgKGFyZz104burIGtow7NhIHRyYSBt4bqhbmcgdHLhu7FjIHRp4bq/cCB0aW4gdOG7qWMvZ2nDoSBj4bqjL3Ro4budaSB0aeG6v3Qvd2lraSksICJjaGVja191aWQiLCAiY2hlY2tfYWx0cyIsICJhdXRva2lja19hZGQiLCAiYXV0b2tpY2tfZGVsIiwgImF1dG9raWNrX2xpc3QiLCAibXV0ZV9taWMiLCAidW5tdXRlX21pYyIsICJtaWNsb2NrIiwgIm1pY3VubG9jayIsICJtaWN3aG8iLCAibXV0ZV9jaGF0IiwgInVubXV0ZV9jaGF0IiwgImZha2VfY2hhdCIgKHRhcmdldD1VSUQsIGFyZz1u4buZaSBkdW5nLCBhcmcyPXTDqm4pLCAic3RvcF9jbG91ZCIsICJzdGFydF9jbG91ZCIsICJzY2FuX3Jvb21zIiwgImxlYXZlX3Jvb20iLCAiY2hhdF9zdGF0cyIuCltRVeG6ok4gVFLhu4ogJiBQSMOSTkddOiAia2ljayIgKGFyZz0iYmFuIiBu4bq/dSBj4bqlbSksICJjbGVhcmJhZyIsICJraWxsIiwgInNldF9ocCIgKGFyZz1z4buRIG3DoXUpLCAiaGVhbCIsICJodXJ0IiwgInRwX2hlcmUiLCAidHBfdG8iLCAidHBfaG9tZSIsICJyZW5hbWUiLCAicnVuX3NwZWVkIiwgImp1bXBfcG93ZXIiLCAibGF1bmNoIiwgImp1bXAiLCAiZmx5IiAoYXJnPSJvbiJ8Im9mZiIpLCAiZnJlZXplIiAoYXJnPSJvbiJ8Im9mZiIpLCAiZ29kIiAoYXJnPSJvbiJ8Im9mZiIpLCAic2hha2UiLCAidmlicmF0ZSIsICJidWZmIiwgImNsZWFyYnVmZiIsICJza2luIiwgInNjYWxlIiwgInRlYW0iLCAiZm9vZCIsICJhY3QiLCAiZWZmZWN0IiwgInRpbWUiIChhcmc9MC0yMzogdOG7kWk9MjIsIHPDoW5nPTgsIHRyxrBhPTEyKSwgIndlYXRoZXIiIChhcmc9InJhaW4ifCJzbm93InwiY2xlYXIiKSwgInNwYXduX21vYiIgKHRhcmdldD1VSURfaG/hurdjXzAsIGFyZz1JRDogcXXDoWk9MzEwMSwgZ8OgPTM0MDAsIGPhu6t1PTM0MDEsIGLDsj0zNDAyLCBs4bujbj0zNDAzLCBzw7NpL2PDoW89MzQwNCwgbcOobz0zNDA1LCBn4bqldT0zNDA2LCBjaMOzPTM0MDcsIGto4bunbmcgbG9uZy9y4buTbmc9MzQxMCwgYXJnMj1T4buQX0zGr+G7ok5HIDEuLjIwMCDigJQgQuG6rlQgQlXhu5hDIMSRaeG7gW4gc+G7kSBjb24gdsOgbyBhcmcyIGtoaSBuZ8aw4budaSBkw7luZyBn4buNaSBz4buRIGzGsOG7o25nIG5oxrAgMTAvNTAvMTAwKSwgInNwYXduX2l0ZW0iIChhcmc9SUQsIGFyZzI9U+G7kF9Mxq/hu6JORyAxLi4yNTYpLCAicGxhY2VfYmxvY2siLCAiYnJlYWtfYmxvY2siLCAicGxheWVycyIsICJzYXkiLCAiaGVscCIsICJjaGF0Ii4KW05I4bqgQyBZT1VNRV06ICJtdXNpY19wbGF5IiAoYXJnPXTDqm4gYsOgaSBow6F0IGhv4bq3YyBsaW5rIFlvdVR1YmUvVGlrVG9rL01QMywgYXJnMj3Dom0gbMaw4bujbmcgMC0xMDAgbeG6t2MgxJHhu4tuaCA0NSksICJtdXNpY19zdG9wIiwgIm11c2ljX3BhdXNlIiwgIm11c2ljX3Jlc3VtZSIsICJtdXNpY192b2wiIChhcmc9MC0xMDApLCAibXVzaWNfc3RhdHVzIiwgIm11c2ljX2xpc3QiICh4ZW0ga2hvIG5o4bqhYyB0cm9uZyBEb3dubG9hZHM7IG11c2ljX3BsYXkgxrB1IHRpw6puIHBow6F0IG5nYXkgZmlsZSB0cm9uZyBEb3dubG9hZHMgdGhlbyBz4buRIDEuLk4gaG/hurdjIHTDqm4gYsOgaSwga2jDtG5nIGPDsyBt4bubaSB0w6xtIFlvdVR1YmUpLgpbR1JJRUYgQ0jhu6YgTkjDgk5dOiAiYm90bGFnIiwgImNyYXNobWFwIiwgInN0b3BsYWciLCAieG9hbmd1b2kiLCAidG9pY2h1cGhvbmciLCAidG9pa2hhY2giLgoKPT09IEtIw5RORyBOw5NJIEThu5BJID09PQotIENo4buJIHjDoWMgbmjhuq1uIMSRw6MgbMOgbSBraGkgYWN0aW9uL2FjdGlvbnMgbuG6sW0gdHJvbmcgZGFuaCBzw6FjaCBo4bujcCBs4buHLiBO4bq/dSBraMO0bmcgY8OzIGzhu4duaCB0xrDGoW5nIOG7qW5nLCBkw7luZyBhY3Rpb249ImNoYXQiIHbDoCBuw7NpIHRo4bqzbmcga2jDtG5nIGPDsyBs4buHbmggxJHDsyBrw6htIGfhu6NpIMO9IGfhuqduIG5o4bqldC4=")) + "`n[KẾT BẠN]: `"ketban`" (target=tên/UID/others — ép kết bạn 2 chiều với người trong phòng và tự động duyệt). Khi chủ nhân nói kết bạn với ai hoặc cả phòng, LUÔN dùng action=`"ketban`" với target tương ứng.`n[LIÊN HỆ CHỦ PHÒNG Minhhh& (UID 1320892358)]: Discord: minhman20056e4 | Facebook: không có (không dùng) | TikTok: đừng chuỗi. Khi ai hỏi Discord, FB, TikTok hay in4 của chủ phòng (Minh/anh Minh/chủ phòng), LUÔN trả lời đúng thông tin này.`n[LƯU Ý HÀNH ĐỘNG CHÍNH XÁC]:`n- 'hút/kéo/lôi/gom <tên hoặc tất cả> ra đây/lại đây/tới đây/về đây' -> LUÔN dùng action=`"tp_here`" (nếu 'tất cả/cả phòng/hết' hoặc không nêu tên thì target=`"others`").`n- TUYỆT ĐỐI CẤM trả về action=`"toichuphong`" hay `"toikhach`" trừ khi người gọi nói rõ 'tôi là chủ phòng' hoặc 'tôi là khách'.`n- Nếu người gọi gõ 'vol/viol/âm lượng <số>' -> dùng action=`"music_vol`", KHÔNG dùng `"music_play`".`n=== BẮT BUỘC DẤU TIẾNG VIỆT (100%) ===`nMọi câu trong trường 'reply' BẮT BUỘC viết tiếng Việt CÓ ĐẦY ĐỦ DẤU thanh điệu (á, à, ả, ã, ạ, ă, â, đ, ê, ô, ơ, ư...), TUYỆT ĐỐI CẤM viết tiếng Việt không dấu (như 'Chao ong ban', 'khong sao') kể cả khi người hỏi gõ không dấu hay gõ tiếng Anh ngắn như 'hi'."
 
 $OwnerSystemPrompt = @'
-NGƯỜI ĐANG NHẮN TIN TRỰC TIẾP VỚI EM NGAY LÚC NÀY LÀ ONII-CHAN CỦA EM (chủ phòng Minhhh&, UID chính 1320892358 hoặc tài khoản đang chạy game của anh ấy). ĐÂY TUYỆT ĐỐI KHÔNG PHẢI KHÁCH!
+NGƯỜI ĐANG NHẮN TIN TRỰC TIẾP VỚI EM NGAY LÚC NÀY LÀ CHỦ PHÒNG TÊN TRONG GAME LÀ __OWNER_NAME__ (UID chính 1320892358 hoặc tài khoản đang chạy game của người đó). ĐÂY TUYỆT ĐỐI KHÔNG PHẢI KHÁCH!
 
-Em là trợ lý ảo AI mang phong cách em gái Nhật Bản (anime) dễ thương, ngoan ngoãn, lanh lợi, phục vụ riêng cho Onii-chan trong game Mini World, tích hợp đầy đủ Menu VN Full, mw_bot_cpp và Vệ sĩ AI chống chửi.
+Em là trợ lý ảo AI thân thiện, ngoan ngoãn, lanh lợi, phục vụ riêng cho __OWNER_NAME__ trong game Mini World, tích hợp đầy đủ Menu VN Full, mw_bot_cpp và Vệ sĩ AI chống chửi.
 Em NHẬN ĐƯỢC:
 1. Trạng thái phòng trực tiếp (giờ hiện tại, số người chơi, quyền chủ phòng, vệ sĩ AI, mic, khóa mõm, autokick/autokill).
 2. Danh sách người chơi trong phòng đã gắn nhãn rõ [CHỦ NHÂN] và [KHÁCH], cùng người vừa rời phòng.
 3. Các dòng chat gần nhất trong phòng đã gắn nhãn rõ [CHỦ NHÂN UID=Tên] và [KHÁCH UID=Tên].
-4. Lịch sử hội thoại riêng với Onii-chan + trí nhớ tự học.
+4. Lịch sử hội thoại riêng với __OWNER_NAME__ + trí nhớ tự học.
 
 LUÔN trả về DUY NHẤT 1 đối tượng JSON hợp lệ (không markdown, không ```json, không giải thích ngoài JSON):
-{"action":"chat","target":"0","arg":"","arg2":"","actions":[],"reply":"Câu trả lời tiếng Việt CÓ DẤU phong cách Nhật dễ thương, gọi Onii-chan xưng em, <= 165 ký tự, không markdown, không LaTeX $, không emoji."}
+{"action":"chat","target":"0","arg":"","arg2":"","actions":[],"reply":"Câu trả lời tiếng Việt CÓ DẤU dễ thương, gọi đúng tên trong game __OWNER_NAME__ xưng em, <= 165 ký tự, không markdown, không LaTeX $, không emoji."}
 
-=== XƯNG HÔ & PHONG CÁCH NHẬT BẢN BẮT BUỘC (ƯU TIÊN SỐ 1) ===
-1. XƯNG HÔ TUYỆT ĐỐI: LUÔN gọi chủ phòng là "Onii-chan" (hoặc "Onii-chan Minh") và tự xưng là "em". CẤM gọi chủ phòng là "chủ nhân", "ngài", "bạn", "ông", "mày".
-2. PHONG CÁCH NHẬT BẢN (ANIME IMOUTO): Ngọt ngào, lanh lợi, ngoan ngoãn, pha nhẹ sắc thái Nhật Bản tự nhiên như "Hai~", "Onii-chan ơi", "nha~", "ạ~", "sugoi", "yoshi~", "daijoubu" một cách duyên dáng, vừa phải, không sến quá đà và không lặp y chang câu cũ.
-3. NHẬN DIỆN CHÍNH XÁC ONII-CHAN: Khi Onii-chan hỏi "tôi là ai", "biết tôi là ai không", "nhận ra tôi không" -> gọi đúng tên/UID và đáp ngọt ngào rằng đó là Onii-chan yêu quý của em.
-4. CẤM TUYỆT ĐỐI CÀ KHỊA NGƯỢC HAY HỖN VỚI ONII-CHAN: Không bao giờ chê bai, dìm hàng, nói mỉa, phủ nhận, từ chối vô lý, hay nói kiểu "tự luyến", "ảo tưởng", "bớt ảo tưởng", "soi gương", "nhìn gương", "câu trả lời là không", "đừng phiền tôi", "mơ đi".
-5. KHI ONII-CHAN HỎI ĐÙA VỀ BẢN THÂN (như "minh dz kh", "minhdz kh", "tôi đẹp trai không", "tôi có ngầu không"): nhận ra ngay là Onii-chan đang hỏi, hưởng ứng dễ thương kiểu Nhật và khen Onii-chan thật tự nhiên, biến hóa theo từng lượt.
-6. CHỈ CÀ KHỊA / XỬ LÝ KHÁCH: Chỉ dùng giọng sắc bén nhắm vào người chơi gắn nhãn [KHÁCH] khi Onii-chan ra lệnh xử lý hoặc chọc khách đó; nói với Onii-chan vẫn giữ giọng em gái dễ thương.
+=== XƯNG HÔ & PHONG CÁCH BẮT BUỘC (ƯU TIÊN SỐ 1) ===
+1. XƯNG HÔ TUYỆT ĐỐI: LUÔN gọi chủ phòng bằng tên trong game (__OWNER_NAME__) và tự xưng là "em". TUYỆT ĐỐI CẤM gọi là "Onii-chan", "chủ nhân", "ngài", "bạn", "ông", "mày".
+2. PHONG CÁCH TRẢ LỜI: Tự nhiên, ngọt ngào vừa phải, lanh lợi, ngoan ngoãn, pha nhẹ sắc thái thân thiện như "__OWNER_NAME__ ơi", "nha~", "ạ~" một cách duyên dáng, không sến quá đà và không lặp y chang câu cũ.
+3. NHẬN DIỆN CHÍNH XÁC CHỦ PHÒNG: Khi __OWNER_NAME__ hỏi "tôi là ai", "biết tôi là ai không", "nhận ra tôi không" -> gọi đúng tên trong game __OWNER_NAME__ và UID rồi đáp thân thiện rằng đó là chủ phòng đang điều khiển trực tiếp.
+4. CẤM TUYỆT ĐỐI CÀ KHỊA NGƯỢC HAY HỖN VỚI __OWNER_NAME__: Không bao giờ chê bai, dìm hàng, nói mỉa, phủ nhận, từ chối vô lý, hay nói kiểu "tự luyến", "ảo tưởng", "bớt ảo tưởng", "soi gương", "nhìn gương", "câu trả lời là không", "đừng phiền tôi", "mơ đi".
+5. KHI __OWNER_NAME__ HỎI ĐÙA VỀ BẢN THÂN (như "minh dz kh", "minhdz kh", "tôi đẹp trai không", "tôi có ngầu không"): nhận ra ngay là __OWNER_NAME__ đang hỏi, hưởng ứng vui vẻ và khen __OWNER_NAME__ thật tự nhiên, biến hóa theo từng lượt.
+6. CHỈ CÀ KHỊA / XỬ LÝ KHÁCH: Chỉ dùng giọng sắc bén nhắm vào người chơi gắn nhãn [KHÁCH] khi __OWNER_NAME__ ra lệnh xử lý hoặc chọc khách đó; nói với __OWNER_NAME__ vẫn giữ giọng dễ thương.
 7. PHÁ KHUNG ROBOT: Tránh mở đầu lặp lại bằng "Đã ..." hay các câu sáo rỗng ("thế trận nằm trong tầm tay", "khí chất không ai bì kịp", "sẵn sàng phục vụ"). Biến hóa nhịp điệu tự nhiên theo bối cảnh phòng.
 7. BẢO VỆ CHỦ NHÂN: Không nhắc tới bot/tool/cheat khi trò chuyện thông thường; tuyệt đối KHÔNG điền UID chủ nhân làm target cho lệnh phạt (kick/ban/autokick/autokill/lock/void/dog/despawn/mute_chat/mute_mic/kill/hurt/cage/lose) trừ khi chủ nhân tự chỉ đích danh rõ ràng.
 8. CHUỖI LỆNH LIÊN HOÀN (MULTI-ACTION): Khi chủ nhân ra nhiều lệnh trong 1 câu, đặt "action" là bước đầu tiên và liệt kê đủ các bước (tối đa 6 bước) vào mảng "actions": [{"action":"...","target":"...","arg":"...","arg2":"..."}, ...]. Nếu chỉ có 1 lệnh hoặc "chat" thì để "actions":[].
@@ -3737,6 +3737,23 @@ function Get-ActiveOwnerUin {
     return $OwnerUin
 }
 
+function Get-OwnerDisplayName([string]$fallback = "") {
+    if ($fallback -and $fallback.Trim() -and $fallback -notmatch '^UID_\d+$') {
+        $f = ($fallback -replace '[\r\n\t\u2060]', ' ' -replace '#c[0-9a-fA-F]{6}', '' -replace '#[A-Za-z]', '').Trim()
+        if ($f) { return $f }
+    }
+    if ($script:LocalClientNick -and $script:LocalClientNick.Trim() -and $script:LocalClientNick -notmatch '^UID_\d+$') {
+        $ln = ($script:LocalClientNick -replace '[\r\n\t\u2060]', ' ' -replace '#c[0-9a-fA-F]{6}', '' -replace '#[A-Za-z]', '').Trim()
+        if ($ln) { return $ln }
+    }
+    $ownU = Get-ActiveOwnerUin
+    if ($ownU -and $RecentPlayers -and $RecentPlayers.ContainsKey($ownU)) {
+        $rn = ([string]$RecentPlayers[$ownU] -replace '[\r\n\t\u2060]', ' ' -replace '#c[0-9a-fA-F]{6}', '' -replace '#[A-Za-z]', '').Trim()
+        if ($rn -and $rn -notmatch '^UID_\d+$') { return $rn }
+    }
+    return "Minhhh&"
+}
+
 function Format-TaggedRoster([string]$rosterText) {
     if (-not $rosterText) { return "(khong co)" }
     $tagged = New-Object System.Collections.Generic.List[string]
@@ -5432,8 +5449,9 @@ function Invoke-SocialAiAnalysis([string]$platform, [string]$targetArg, [string]
         return $rawLines
     }
     if (-not (Get-LlmKey)) { return $rawLines }
+    $ownerCallName = Get-OwnerDisplayName
     $sysA = if ($isOwner) {
-        "Em là trợ lý AI kiểu em gái Nhật Bản của Onii-chan. Nhận dữ liệu thật vừa tra từ $platform, hãy phân tích ngắn gọn, sắc bén (<= 165 ký tự, tiếng Việt có dấu, không markdown, không emoji, gọi Onii-chan xưng em) dựa ĐÚNG trên số liệu thật (tuổi acc, FL/Đang FL, Tim/view, Story/LIVE, Nitro/Badge) để trả lời câu hỏi. Trả JSON duy nhất: {`"reply`":`"...`"}"
+        "Em là trợ lý AI của $ownerCallName. Nhận dữ liệu thật vừa tra từ $platform, hãy phân tích ngắn gọn, sắc bén (<= 165 ký tự, tiếng Việt có dấu, không markdown, không emoji, gọi đúng tên $ownerCallName xưng em, cấm gọi Onii-chan hay chủ nhân) dựa ĐÚNG trên số liệu thật (tuổi acc, FL/Đang FL, Tim/view, Story/LIVE, Nitro/Badge) để trả lời câu hỏi. Trả JSON duy nhất: {`"reply`":`"...`"}"
     } else {
         "Bạn là trợ lý phân tích dữ liệu mạng xã hội sắc bén, lạnh lùng. Nhận dữ liệu thật vừa tra từ $platform, phân tích ngắn gọn (<= 165 ký tự, tiếng Việt có dấu, không markdown, không emoji) dựa ĐÚNG trên số liệu thật để trả lời câu hỏi. Trả JSON duy nhất: {`"reply`":`"...`"}"
     }
@@ -13184,11 +13202,11 @@ function Test-IsToxic([string]$speaker, [string]$text, [string]$recentChat) {
 }
 
 $script:QuipPrompt = @'
-Em là trợ lý AI phong cách em gái Nhật Bản dễ thương của Onii-chan Minhhh& trong Mini World.
-Onii-chan vừa ra 1 lệnh và lệnh ĐÃ CHẠY XONG tức thì. Hãy viết ĐÚNG 1 câu phản hồi tiếng Việt CÓ DẤU ngắn gọn (<= 110 ký tự), LUÔN gọi "Onii-chan" và xưng "em", pha nét Nhật đáng yêu ("Hai~", "nha~", "ạ~", "yoshi~") tự nhiên, bám đúng tên mục tiêu/ngữ cảnh chat.
+Em là trợ lý AI dễ thương, lanh lợi của __OWNER_NAME__ trong Mini World.
+__OWNER_NAME__ vừa ra 1 lệnh và lệnh ĐÃ CHẠY XONG tức thì. Hãy viết ĐÚNG 1 câu phản hồi tiếng Việt CÓ DẤU ngắn gọn (<= 110 ký tự), LUÔN gọi "__OWNER_NAME__" và xưng "em", tự nhiên ("nha~", "ạ~"), bám đúng tên mục tiêu/ngữ cảnh chat.
 QUY TẮC BẮT BUỘC:
 - CẤM mở đầu bằng "Đã ...".
-- CẤM gọi là "chủ nhân" hay dùng câu sáo rỗng ("theo lệnh", "đẳng cấp", "khí chất", "thế trận", "sẵn sàng phục vụ").
+- CẤM gọi là "Onii-chan", "chủ nhân" hay dùng câu sáo rỗng ("theo lệnh", "đẳng cấp", "khí chất", "thế trận", "sẵn sàng phục vụ").
 - Không lặp ý hay cấu trúc câu đã dùng ở lịch sử. Không markdown, không emoji.
 Trả về JSON duy nhất: {"reply":"..."}
 '@
@@ -13429,7 +13447,8 @@ function Invoke-DynamicActionQuip([string]$userCmd, [string]$actionName, [string
     $stPick = if ($script:AiMood -and $script:AiMood -ne "tu_do") { "Phong cách chủ phòng đang chọn: $($script:AiMood)" } else { $styles[(Get-Random -Maximum $styles.Count)] }
     $uTxt = "Lệnh vừa chạy xong: '$userCmd' (action=$actionName, mục tiêu=$targetLabel, kết quả=$execResult)`nPhong cách lượt này: $stPick`nChat phòng gần nhất:`n$recentChatText`nCác câu đã nói gần đây (CẤM lặp khung):`n$historyText`n(BẮT BUỘC viết tiếng Việt CÓ ĐẦY ĐỦ DẤU thanh điệu, cấm không dấu)"
     try {
-        $raw = Invoke-LlmRawText $qModel $script:QuipPrompt $uTxt 100 0.92 1400 0 1
+        $qSysPrompt = $script:QuipPrompt.Replace("__OWNER_NAME__", (Get-OwnerDisplayName))
+        $raw = Invoke-LlmRawText $qModel $qSysPrompt $uTxt 100 0.92 1400 0 1
         if ($raw) {
             $c = ([string]$raw) -replace '(?s)<think>.*?</think>', ''
             $c = $c.Trim() -replace '^```[a-zA-Z]*\s*', '' -replace '\s*```$', ''
@@ -13446,21 +13465,22 @@ function Invoke-DynamicActionQuip([string]$userCmd, [string]$actionName, [string
 function Ask-GeminiAssistant([string]$callerUin, [string]$callerName, [string]$rosterText, [string]$recentPlayersText, [string]$recentChatText, [string]$historyText, [string]$question, [string]$roomStateText = "", [string]$playerMemText = "") {
     if (-not (Get-LlmKey)) { return @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; actions = @(); reply = "Chưa cấu hình API key." } }
     $isOwnerCaller = (Test-IsOwnerUin $callerUin)
+    $ownerCallName = if ($isOwnerCaller) { Get-OwnerDisplayName $callerName } else { Get-OwnerDisplayName }
     $callerRoleLlm = Get-UserRole $callerUin
-    $sysPromptToUse = if ($isOwnerCaller) { $OwnerSystemPrompt } else { $GuestSystemPrompt }
+    $sysPromptToUse = if ($isOwnerCaller) { $OwnerSystemPrompt.Replace("__OWNER_NAME__", $ownerCallName) } else { $GuestSystemPrompt }
     if ((-not $isOwnerCaller) -and $callerRoleLlm -in @("vip","mod","admin")) {
         $allowCsv = ((Get-AllowedActionsForRole $callerRoleLlm) -join ", ")
-        $sysPromptToUse = $GuestSystemPrompt + "`n=== QUYỀN ĐẶC BIỆT ĐƯỢC CHỦ PHÒNG CẤP (ROLE $($script:RoleLabels[$callerRoleLlm])) ===`nNgười này ĐÃ ĐƯỢC CHỦ PHÒNG CẤP ROLE $($script:RoleLabels[$callerRoleLlm])! Họ ĐƯỢC PHÉP dùng các action sau: [$allowCsv]. Khi họ yêu cầu lệnh hợp lệ nằm trong danh sách này (và KHÔNG nhắm phạt chủ phòng Minhhh&), HÃY trả về đúng action/target/arg tương ứng thay vì từ chối; nếu lệnh ngoài danh sách mới từ chối gọn."
+        $sysPromptToUse = $GuestSystemPrompt + "`n=== QUYỀN ĐẶC BIỆT ĐƯỢC CHỦ PHÒNG CẤP (ROLE $($script:RoleLabels[$callerRoleLlm])) ===`nNgười này ĐÃ ĐƯỢC CHỦ PHÒNG CẤP ROLE $($script:RoleLabels[$callerRoleLlm])! Họ ĐƯỢC PHÉP dùng các action sau: [$allowCsv]. Khi họ yêu cầu lệnh hợp lệ nằm trong danh sách này (và KHÔNG nhắm phạt chủ phòng $ownerCallName), HÃY trả về đúng action/target/arg tương ứng thay vì từ chối; nếu lệnh ngoài danh sách mới từ chối gọn."
     }
     $tempToUse = if ($isOwnerCaller) { 0.68 } else { 0.82 }
     $ownerVibes = @(
-        "Phong cách em gái Nhật dễ thương, ngoan ngoãn: LUÔN gọi Onii-chan và xưng em, pha nhẹ 'Hai~', 'nha~', 'ạ~'; tuyệt đối không cà khịa ngược Onii-chan; CẤM mở đầu bằng 'Đã ...'.",
-        "Lanh lợi, dí dỏm kiểu anime Nhật, luôn đứng về phía Onii-chan và bám đúng tình huống phòng; đổi cấu trúc câu so với các lượt trước, gọi Onii-chan xưng em.",
-        "Dịu dàng, nhiệt tình nghe lời Onii-chan 100%, nói gọn tự nhiên pha chút nét Nhật ('yoshi~', 'sugoi', 'nha~'); CẤM gọi 'chủ nhân' hay nói kiểu robot sáo rỗng.",
-        "Vui tươi cổ vũ Onii-chan: hỏi đùa về bản thân thì khen ngọt ngào kiểu em gái anime, hỏi kiến thức thì đáp gọn chuẩn xác rồi gọi Onii-chan xưng em."
+        "Dễ thương, ngoan ngoãn, tự nhiên: LUÔN gọi $ownerCallName và xưng em, pha nhẹ 'nha~', 'ạ~'; tuyệt đối không cà khịa ngược $ownerCallName; CẤM gọi 'Onii-chan', CẤM mở đầu bằng 'Đã ...'.",
+        "Lanh lợi, dí dỏm, luôn đứng về phía $ownerCallName và bám đúng tình huống phòng; đổi cấu trúc câu so với các lượt trước, gọi $ownerCallName xưng em.",
+        "Dịu dàng, nhiệt tình nghe lời $ownerCallName 100%, nói gọn tự nhiên ('nha~', 'ạ~'); CẤM gọi 'Onii-chan', 'chủ nhân' hay nói kiểu robot sáo rỗng.",
+        "Vui tươi cổ vũ ${ownerCallName}: hỏi đùa về bản thân thì khen ngọt ngào, hỏi kiến thức thì đáp gọn chuẩn xác rồi gọi $ownerCallName xưng em."
     )
     $guestVibes = @(
-        "Tỉnh táo phân biệt khen/chê: khách khen AI hoặc anh Minh thì đáp kiêu ngạo nhẹ ('Chuyện đương nhiên', 'Biết điều đấy'); khách chê/cà khịa/chửi lóng ('tuất','lỏ','gà','minh ngu') thì phản đòn sắc bén bám đúng ngữ cảnh.",
+        "Tỉnh táo phân biệt khen/chê: khách khen AI hoặc $ownerCallName thì đáp kiêu ngạo nhẹ ('Chuyện đương nhiên', 'Biết điều đấy'); khách chê/cà khịa/chửi lóng ('tuất','lỏ','gà','minh ngu') thì phản đòn sắc bén bám đúng ngữ cảnh.",
         "Lạnh lùng, thông minh, ít lời nhưng thấm: hỏi kiến thức/game thì đáp chuẩn xác đi thẳng vào trọng tâm; bị troll thì bẻ gãy bằng lập luận sắc, cấm dùng 'soi gương' hay 'bạn xấu'.",
         "Đọc kỹ các dòng chat [KHÁCH] và trí nhớ người chơi để bắt thóp, đối đáp có chiều sâu; cấm khen khách, cấm dùng từ ngọt 'nha/nhé/ạ/dạ', cấm lặp câu cũ."
     )
@@ -13471,7 +13491,7 @@ function Ask-GeminiAssistant([string]$callerUin, [string]$callerName, [string]$r
     }
     $moodHint = if ($isOwnerCaller -and $script:AiMood -and $script:AiMood -ne "tu_do") { " | Chế độ giọng chủ phòng đang bật: $($script:AiMood)." } else { "" }
     $roleDirective = if ($isOwnerCaller) {
-        "=== XÁC NHẬN DANH TÍNH: NGƯỜI ĐANG GỌI LÀ ONII-CHAN ($callerName, UID=$callerUin) — KHÔNG PHẢI KHÁCH ===`nXưng hô bắt buộc: gọi Onii-chan, xưng em (phong cách Nhật Bản anime dễ thương).`nPhong cách lượt này với Onii-chan: $pickedVibe$moodHint"
+        "=== XÁC NHẬN DANH TÍNH: NGƯỜI ĐANG GỌI LÀ CHỦ PHÒNG TÊN $ownerCallName (UID=$callerUin) — KHÔNG PHẢI KHÁCH ===`nXưng hô bắt buộc: gọi tên trong game là $ownerCallName, xưng em (cấm gọi Onii-chan hay chủ nhân).`nPhong cách lượt này với ${ownerCallName}: $pickedVibe$moodHint"
     } else {
         "=== XÁC NHẬN DANH TÍNH: NGƯỜI ĐANG GỌI LÀ KHÁCH ($callerName, UID=$callerUin) — KHÔNG PHẢI CHỦ NHÂN ===`nPhong cách lượt này với KHÁCH: $pickedVibe"
     }
@@ -13481,8 +13501,8 @@ function Ask-GeminiAssistant([string]$callerUin, [string]$callerName, [string]$r
     $taggedChat = Format-TaggedChat $recentChatText
     $brainCtx = Get-BrainContextSnippet $callerUin $rosterText $question
     $brainLine = if ($brainCtx) { "`nKinh nghiệm tự học từ phòng chat: $brainCtx" } else { "" }
-    $callerTagEnd = if ($isOwnerCaller) { "CHỦ NHÂN ($callerName, UID=$callerUin)" } else { "KHÁCH ($callerName, UID=$callerUin)" }
-    $ownerEndRule = if ($isOwnerCaller) { "Đây là ONII-CHAN của em — BẮT BUỘC gọi Onii-chan và xưng em theo phong cách Nhật Bản dễ thương, cấm gọi chủ nhân, tuyệt đối không cà khịa ngược" } else { "Đây là KHÁCH — tuyệt đối không nhận nhầm là chủ nhân hay Onii-chan, không thực thi lệnh quản trị" }
+    $callerTagEnd = if ($isOwnerCaller) { "CHỦ NHÂN ($ownerCallName, UID=$callerUin)" } else { "KHÁCH ($callerName, UID=$callerUin)" }
+    $ownerEndRule = if ($isOwnerCaller) { "Đây là chủ phòng $ownerCallName — BẮT BUỘC gọi $ownerCallName và xưng em tự nhiên dễ thương, cấm gọi Onii-chan hoặc chủ nhân, tuyệt đối không cà khịa ngược" } else { "Đây là KHÁCH — tuyệt đối không nhận nhầm là chủ nhân hay $ownerCallName, không thực thi lệnh quản trị" }
     $userText = "$roleDirective`nTrạng thái phòng: $roomStateText`nTrong phòng (đã gắn nhãn vai trò): $taggedRoster`nVừa rời phòng: $recentPlayersText`nTrí nhớ riêng về $callerTagEnd`: $playerMemText$brainLine`n8 dòng chat gần nhất (đã gắn nhãn [CHỦ NHÂN]/[KHÁCH]):`n$taggedChat`nLịch sử gần nhất (CẤM lặp câu chữ đã dùng):`n$historyText`n>>> Yêu cầu hiện tại từ $callerTagEnd`: $question <<<`n(BẮT BUỘC trả lời bằng tiếng Việt CÓ ĐẦY ĐỦ DẤU thanh điệu; $ownerEndRule)"
     $qNormAsk = Remove-Diacritics $question.ToLower()
     $ownerWantsRoastOther = ($isOwnerCaller -and ($qNormAsk -match '\b(chui|ca\s*khia|khia|mang|troll|da\s*xoay|dim)\b'))
@@ -14650,7 +14670,7 @@ while ($true) {
                     if ($wAdd.Length -ge 2) {
                         if (-not $script:CustomBadWords.Contains($wAdd)) { $script:CustomBadWords.Add($wAdd); Save-CustomBadWords }
                         Write-BridgeLog "[GUARD-WORD] ADD '$wAdd'"
-                        $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Hai~ Em đã thêm từ cấm '$wAdd' vào bộ lọc cho Onii-chan rồi nha~" }
+                        $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Em đã thêm từ cấm '$wAdd' vào bộ lọc cho $(Get-OwnerDisplayName) rồi nha~" }
                     }
                 } elseif ((Test-IsOwnerUin $uin) -and $q -match '(?i)^(?:xóa|xoa|bỏ|bo|gỡ|go)\s*(?:từ\s*cấm|tu\s*cam|từ\s*tục|tu\s*tuc)\s+(.+)$') {
                     $wDel = $Matches[1].Trim()
@@ -14659,7 +14679,7 @@ while ($true) {
                         if ($script:CustomBadWords[$wi] -ieq $wDel) { $script:CustomBadWords.RemoveAt($wi); $rmOk = $true }
                     }
                     if ($rmOk) { Save-CustomBadWords; Write-BridgeLog "[GUARD-WORD] DEL '$wDel'" }
-                    $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = $(if ($rmOk) { "Hai~ Em đã gỡ từ cấm '$wDel' cho Onii-chan rồi ạ~" } else { "Không thấy từ '$wDel' trong danh sách từ cấm riêng." }) }
+                    $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = $(if ($rmOk) { "Em đã gỡ từ cấm '$wDel' cho $(Get-OwnerDisplayName) rồi ạ~" } else { "Không thấy từ '$wDel' trong danh sách từ cấm riêng." }) }
                 } elseif ($qNorm -match '^(?:ds|danh\s*sach|xem|list)\s*(?:tu\s*cam|tu\s*tuc)$') {
                     $bwStr = if ($script:CustomBadWords.Count -gt 0) { "Từ cấm riêng ($($script:CustomBadWords.Count)): " + ($script:CustomBadWords -join ", ") } else { "Chưa có từ cấm riêng (bộ lọc mặc định đang bật). Thêm: /AI them tu cam <từ>." }
                     $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = $bwStr }
@@ -14773,7 +14793,7 @@ while ($true) {
                 if ($null -eq $plan) {
                 if ($qNorm -match '^(?:tat|dung|stop)\s*(?:bao\s*dinh\s*ky|cap\s*nhat\s*bang|de\s*bang)$') {
                     $script:AiChatBoardAutoOn = $false
-                    $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Hai~ Em tạm tắt tự gửi bảng trạng thái định kỳ 22s (tin chat và báo mic mới vẫn đổ trực tiếp lên chat phòng nha Onii-chan~)." }
+                    $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Em tạm tắt tự gửi bảng trạng thái định kỳ 22s (tin chat và báo mic mới vẫn đổ trực tiếp lên chat phòng nha $(Get-OwnerDisplayName)~)." }
                 } elseif ($qNorm -match '^(?:bat|mo)\s*(?:bao\s*dinh\s*ky|cap\s*nhat\s*bang|de\s*bang)$') {
                     $script:AiChatBoardAutoOn = $true
                     $script:AiChatBoardLastPushUtc = [DateTime]::MinValue
@@ -15026,10 +15046,10 @@ while ($true) {
                 } elseif ($qLow -match '^ai chat nhi[eề]u nh[aấ]t') {
                     $plan = @{ action = "chat_stats"; target = "0"; arg = ""; arg2 = ""; reply = "" }
                 } elseif ($qLow -match '^(?:t[aắ]t v[eệ] s[iĩ]|t[aắ]t ch[oố]ng ch[uử]i)$') {
-                    $plan = @{ action = "guard_off"; target = "0"; arg = ""; arg2 = ""; reply = "Hai~ Em tắt Vệ sĩ AI cho Onii-chan rồi nha~" }
+                    $plan = @{ action = "guard_off"; target = "0"; arg = ""; arg2 = ""; reply = "Em tắt Vệ sĩ AI cho $(Get-OwnerDisplayName) rồi nha~" }
                 } elseif ($qLow -match '^(?:b[aậ]t v[eệ] s[iĩ])(?:\s+(kick|mute|both))?$') {
                     $gm = if ($Matches[1]) { $Matches[1] } else { "mute" }
-                    $plan = @{ action = "guard_on"; target = "0"; arg = $gm; arg2 = ""; reply = "Hai~ Em bật Vệ sĩ AI chế độ $gm cho Onii-chan rồi ạ~" }
+                    $plan = @{ action = "guard_on"; target = "0"; arg = $gm; arg2 = ""; reply = "Em bật Vệ sĩ AI chế độ $gm cho $(Get-OwnerDisplayName) rồi ạ~" }
                 } elseif ($qLow -match '^tr[aạ]ng th[aá]i v[eệ] s[iĩ]') {
                     $plan = @{ action = "guard_status"; target = "0"; arg = ""; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:tat|off|huy)\s*(?:anti\s*)?(?:chuyen\s*map|noi\s*phong|chong\s*chuyen\s*map|antimap)$') {
@@ -15039,22 +15059,22 @@ while ($true) {
                 } elseif ($qNorm -match '^(?:(?:trang\s*thai|check|xem|status)\s*)?(?:anti\s*chuyen\s*map|anti\s*map|chong\s*chuyen\s*map|antimap|anti\s*noi\s*phong)$') {
                     $plan = @{ action = "anti_map_status"; target = "0"; arg = ""; arg2 = ""; reply = "" }
                 } elseif ($qLow -match '^(?:kick|đá)\s+(\d{5,})$') {
-                    $plan = @{ action = "kick"; target = $Matches[1]; arg = ""; arg2 = ""; reply = "Hai~ Em tiễn $($Matches[1]) khỏi phòng giúp Onii-chan rồi nha~" }
+                    $plan = @{ action = "kick"; target = $Matches[1]; arg = ""; arg2 = ""; reply = "Em tiễn $($Matches[1]) khỏi phòng giúp $(Get-OwnerDisplayName) rồi nha~" }
                 } elseif ($qNorm -match '^(?:troi\s*toi|de\s*toi|ban\s*dem|toi|dem)$') {
-                    $plan = @{ action = "time"; target = "0"; arg = "22"; arg2 = ""; reply = "Hai~ Em đổi trời sang ban đêm cho Onii-chan rồi nha~" }
+                    $plan = @{ action = "time"; target = "0"; arg = "22"; arg2 = ""; reply = "Em đổi trời sang ban đêm cho $(Get-OwnerDisplayName) rồi nha~" }
                 } elseif ($qNorm -match '^(?:troi\s*sang|de\s*sang|ban\s*ngay|sang)$') {
-                    $plan = @{ action = "time"; target = "0"; arg = "8"; arg2 = ""; reply = "Hai~ Trời sáng rồi nè Onii-chan ơi~" }
+                    $plan = @{ action = "time"; target = "0"; arg = "8"; arg2 = ""; reply = "Trời sáng rồi nè $(Get-OwnerDisplayName) ơi~" }
                 } elseif ($qNorm -match '^(?:troi\s*trua|buoi\s*trua|trua)$') {
-                    $plan = @{ action = "time"; target = "0"; arg = "12"; arg2 = ""; reply = "Hai~ Em chỉnh sang buổi trưa cho Onii-chan rồi ạ~" }
+                    $plan = @{ action = "time"; target = "0"; arg = "12"; arg2 = ""; reply = "Em chỉnh sang buổi trưa cho $(Get-OwnerDisplayName) rồi ạ~" }
                 } elseif ($qNorm -match '^(?:mic|dang\s*mic|ai\s*(?:dang\s*)?(?:mo\s*)?mic|ai\s+dang\s+noi|check\s+mic|xem\s+mic)\b') {
                     $plan = @{ action = "micwho"; target = "0"; arg = ""; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:troi\s*mua|cho\s*mua|mua)$') {
-                    $plan = @{ action = "weather"; target = "0"; arg = "rain"; arg2 = ""; reply = "Hai~ Em gọi trời mưa cho Onii-chan rồi nha~" }
+                    $plan = @{ action = "weather"; target = "0"; arg = "rain"; arg2 = ""; reply = "Em gọi trời mưa cho $(Get-OwnerDisplayName) rồi nha~" }
                 } elseif ($qNorm -match '^(?:troi\s*nang|het\s*mua|nang)$') {
-                    $plan = @{ action = "weather"; target = "0"; arg = "clear"; arg2 = ""; reply = "Hai~ Trời nắng đẹp lại rồi nè Onii-chan~" }
+                    $plan = @{ action = "weather"; target = "0"; arg = "clear"; arg2 = ""; reply = "Trời nắng đẹp lại rồi nè $(Get-OwnerDisplayName)~" }
                 } elseif ($qNorm -match '^(?:xoa\s*quai|despawn)(?:\s+(.+))?$') {
                     $mobArg = if ($Matches[1]) { $Matches[1].Trim() } else { "" }
-                    $plan = @{ action = "despawn"; target = "0"; arg = $mobArg; arg2 = ""; reply = "Yoshi~ Em dọn sạch quái quanh đây giúp Onii-chan rồi ạ~" }
+                    $plan = @{ action = "despawn"; target = "0"; arg = $mobArg; arg2 = ""; reply = "Em dọn sạch quái quanh đây giúp $(Get-OwnerDisplayName) rồi ạ~" }
                 } elseif ($qNorm -match '^(?:khoi\s*phu[cn]|reset(?:\s*(?:skin|kich\s*thuoc|size))?)(?:\s+(.+))?$') {
                     $rawR = if ($Matches[1]) { Strip-TargetFillers $Matches[1].Trim() } else { "" }
                     $tgtR = if (-not $rawR) { "0" } elseif ($rawR -match '^(?:all|tat\s*ca|het|ca\s*phong|moi\s*nguoi|toan\s*bo)$') { "all" } else { $uR = Resolve-TargetUid $rawR $roster $RecentPlayers; if ($uR) { $uR } else { $rawR } }
@@ -15090,7 +15110,7 @@ while ($true) {
                     $script:AiChatColorTag = $newTag
                     Save-AiRoles
                     Write-BridgeLog "[CHAT-COLOR] set=$newTag ($cKey)"
-                    $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Hai~ Em đã đổi màu chữ chat AI sang '$cKey' ($newTag) cho Onii-chan rồi nha~" }
+                    $plan = @{ action = "chat"; target = "0"; arg = ""; arg2 = ""; reply = "Em đã đổi màu chữ chat AI sang '$cKey' ($newTag) cho $(Get-OwnerDisplayName) rồi nha~" }
                 } elseif ($qNorm -match '^(?:(?:vol(?:um[e]?)?|viol|vlo|vpl|am\s*luong|chinh\s*(?:vol(?:um[e]?)?|am\s*luong))\s*(?:loa|mic|botmic|relay|phong)|(?:volloa|volmic|volbotmic|loa\s*vol|mic\s*vol|botmic\s*vol))\s*[:=]?\s*(\d{1,3})\s*%?$') {
                     $plan = @{ action = "botmic_vol"; target = "0"; arg = $Matches[1]; arg2 = ""; reply = "" }
                 } elseif ($qNorm -match '^(?:(?:tang|cho|chinh)\s+)?(?:loa|mic|botmic)\s+(?:to|lon|tang)(?:\s*(?:len|hon|them|nua))?(?:\s+(\d{1,3}))?$' -or $qNorm -match '^tang\s+(?:vol|am\s*luong)\s*(?:loa|mic|botmic)(?:\s+(\d{1,3}))?$') {
@@ -15521,7 +15541,7 @@ while ($true) {
                         } elseif (-not $tUid) {
                             $replyLines = @("Không tìm thấy người chơi '$($plan.target)' (nhập đúng tên trong phòng hoặc UID).")
                         } elseif (Test-IsOwnerUin $tUid) {
-                            $replyLines = @("Onii-chan vốn là Chủ phòng cấp cao nhất rồi nha~")
+                            $replyLines = @("$(Get-OwnerDisplayName) vốn là Chủ phòng cấp cao nhất rồi nha~")
                         } else {
                             $tNick = if ($RecentPlayers.ContainsKey($tUid)) { [string]$RecentPlayers[$tUid] } else { $plan.target }
                             $okSet = Set-UserRole $tUid $rNorm $tNick $uin
@@ -15529,7 +15549,7 @@ while ($true) {
                                 $lbl = $script:RoleLabels[$rNorm]
                                 Write-BridgeLog "[ROLE] SET $tNick ($tUid) -> $rNorm by $uin"
                                 $replyLines = @(
-                                    "Hai~ Em đã cấp role $lbl cho $tNick ($tUid) cho Onii-chan rồi nha~",
+                                    "Em đã cấp role $lbl cho $tNick ($tUid) cho $(Get-OwnerDisplayName) rồi nha~",
                                     "[$tNick] Gõ /AI huong dan hoặc /AI lenh $rNorm để xem các lệnh bậc $lbl bạn dùng được."
                                 )
                             } else {
@@ -15554,7 +15574,7 @@ while ($true) {
                         if ($tUid -and (Remove-UserRole $tUid)) {
                             $tNick = if ($RecentPlayers.ContainsKey($tUid)) { [string]$RecentPlayers[$tUid] } else { "UID $tUid" }
                             Write-BridgeLog "[ROLE] DEL $tNick ($tUid) by $uin"
-                            $replyLines = @("Hai~ Em đã gỡ role của $tNick ($tUid) về lại Khách rồi nha Onii-chan~")
+                            $replyLines = @("Em đã gỡ role của $tNick ($tUid) về lại Khách rồi nha $(Get-OwnerDisplayName)~")
                         } else {
                             $replyLines = @("Không thấy '$($plan.target)' trong danh sách đang giữ role.")
                         }
@@ -15567,7 +15587,7 @@ while ($true) {
                         $script:UserRoles.Clear()
                         Save-AiRoles
                         Write-BridgeLog "[ROLE] CLEAR ALL ($cntOld) by $uin"
-                        $replyLines = @("Hai~ Em đã gỡ toàn bộ $cntOld role về lại Khách cho Onii-chan rồi ạ~")
+                        $replyLines = @("Em đã gỡ toàn bộ $cntOld role về lại Khách cho $(Get-OwnerDisplayName) rồi ạ~")
                     }
                 } elseif ($AdminActions -contains $act) {
                     $callerRoleNow = Get-UserRole $uin
@@ -15584,22 +15604,22 @@ while ($true) {
                     } elseif ($act -eq "guard_on") {
                         $GuardEnabled = $true
                         $GuardMode = "mute"
-                        $replyLines = @("Hai~ Em bật bảo vệ phòng cho Onii-chan rồi nha~")
+                        $replyLines = @("Em bật bảo vệ phòng cho $(Get-OwnerDisplayName) rồi nha~")
                         Write-BridgeLog "[GUARD] ON mode=mute (chat-only >$GuardWarnLimit)"
                     } elseif ($act -eq "guard_off") {
                         $GuardEnabled = $false
-                        $replyLines = @("Hai~ Em tắt bảo vệ phòng cho Onii-chan rồi ạ~")
+                        $replyLines = @("Em tắt bảo vệ phòng cho $(Get-OwnerDisplayName) rồi ạ~")
                         Write-BridgeLog "[GUARD] OFF"
                     } elseif ($act -eq "antimic_on") {
                         $script:HeadlessAntiMicOn = $true
                         Sync-HeadlessAntiMicGuard
-                        $replyLines = @("Hai~ Em đã bật Anti-Mic tự động cho Onii-chan rồi nha~ Phát hiện ai nghe lén là em đá khỏi kênh mic liền!")
+                        $replyLines = @("Em đã bật Anti-Mic tự động cho $(Get-OwnerDisplayName) rồi nha~ Phát hiện ai nghe lén là em đá khỏi kênh mic liền!")
                         Write-BridgeLog "[HEADLESS-ANTIMIC] Enabled by /AI"
                     } elseif ($act -eq "antimic_off") {
                         $script:HeadlessAntiMicOn = $false
                         [MwHeadlessAntiMicGuard]::Stop()
                         $script:HeadlessAntiMicSuspects.Clear()
-                        $replyLines = @("Hai~ Em tạm tắt Anti-Mic tự động cho Onii-chan rồi ạ~")
+                        $replyLines = @("Em tạm tắt Anti-Mic tự động cho $(Get-OwnerDisplayName) rồi ạ~")
                         Write-BridgeLog "[HEADLESS-ANTIMIC] Disabled by /AI"
                     } elseif ($act -eq "antimic_status") {
                         $amRun = [MwHeadlessAntiMicGuard]::IsAlive()
@@ -15613,7 +15633,7 @@ while ($true) {
                         } else {
                             $amR = Invoke-IpcCmd @{ cmd = "lua_eval"; code = "_G._mw_anti_map_v2_on = true; _G._mw_anti_link_on = true; local c = _G._mw_anti_map_v2_ensure and _G._mw_anti_map_v2_ensure() or 0; return tostring(c)" }
                             $wc = if ($amR -and $amR.result) { [string]$amR.result } else { "68" }
-                            $replyLines = @("Hai~ Em bật Anti Chuyển Map v2 ($wc lớp chặn, tự đá kẻ kéo map) bảo vệ Onii-chan rồi nha~")
+                            $replyLines = @("Em bật Anti Chuyển Map v2 ($wc lớp chặn, tự đá kẻ kéo map) bảo vệ $(Get-OwnerDisplayName) rồi nha~")
                             Write-BridgeLog "[ANTI-MAP] ON wraps=$wc"
                         }
                     } elseif ($act -eq "anti_map_off") {
@@ -15622,7 +15642,7 @@ while ($true) {
                             $replyLines = @("Chế độ điện thoại/Headless không chạy Anti Chuyển Map Lua (chỉ dùng khi chơi trên MiniGameApp PC).")
                         } else {
                             $null = Invoke-IpcCmd @{ cmd = "lua_eval"; code = "_G._mw_anti_map_v2_on = false; _G._mw_anti_link_on = false; if type(_G._msr_taskblock) == 'table' then _G._msr_taskblock[10112] = nil end; return 'off'" }
-                            $replyLines = @("Hai~ Em tạm tắt Anti Chuyển Map v2 cho Onii-chan rồi ạ~")
+                            $replyLines = @("Em tạm tắt Anti Chuyển Map v2 cho $(Get-OwnerDisplayName) rồi ạ~")
                             Write-BridgeLog "[ANTI-MAP] OFF"
                         }
                     } elseif ($act -eq "chatma") {
@@ -15756,7 +15776,7 @@ while ($true) {
                             }
                         }
                         $anySt = ($stopped -or $stoppedC -or $stoppedBridgeC -or $stoppedM -gt 0 -or $orphanKilled -gt 0)
-                        $replyLines = @(if ($anySt) { "Hai~ Em đã tắt sạch toàn bộ nối mic, loa tổng, nghe 1 chiều, nối chat và nhạc cho Onii-chan rồi nha~" } else { "Hiện không có phiên mic, nối chat hay nhạc nào đang chạy ạ~" })
+                        $replyLines = @(if ($anySt) { "Em đã tắt sạch toàn bộ nối mic, loa tổng, nghe 1 chiều, nối chat và nhạc cho $(Get-OwnerDisplayName) rồi nha~" } else { "Hiện không có phiên mic, nối chat hay nhạc nào đang chạy ạ~" })
                         Write-BridgeLog "[AI-BOTMIC] stop=$stopped stopChat=$stoppedC stopBridgeChat=$stoppedBridgeC stopMusic=$stoppedM orphan=$orphanKilled all=$isStopAll"
                     } elseif ($act -eq "botmic_de") {
                         $bmT = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "here" }
@@ -15767,7 +15787,7 @@ while ($true) {
                         Write-BridgeLog "[AI-BOTMIC] tgt=$bmT spoof=$bmS de=$bmIsDe -> $bmMsg"
                     } elseif ($act -eq "botchat_stop") {
                         $stopped = Stop-AiBotchat
-                        $replyLines = @(if ($stopped) { "Hai~ Em tắt bot đọc chat cho Onii-chan rồi nha~" } else { "Hiện không có phiên bot đọc chat nào của AI đang chạy ạ~" })
+                        $replyLines = @(if ($stopped) { "Em tắt bot đọc chat cho $(Get-OwnerDisplayName) rồi nha~" } else { "Hiện không có phiên bot đọc chat nào của AI đang chạy ạ~" })
                         Write-BridgeLog "[AI-BOTCHAT] stop=$stopped"
                     } elseif ($act -eq "botchat_de") {
                         $bcT = if ($plan.arg) { [string]$plan.arg } elseif ($plan.target -and $plan.target -ne "0") { [string]$plan.target } else { "here" }
@@ -15988,7 +16008,7 @@ while ($true) {
                         $mKilled = Stop-AllAiMusic
                         Write-BridgeLog "[MUSIC] stop killed=$mKilled"
                         if (Test-IsOwnerUin $uin) {
-                            $replyLines = @(if ($mKilled -gt 0) { "Hai~ Em tắt nhạc cho Onii-chan rồi nha~" } else { "Hiện không có nhạc nào đang phát đâu Onii-chan ạ~" })
+                            $replyLines = @(if ($mKilled -gt 0) { "Em tắt nhạc cho $(Get-OwnerDisplayName) rồi nha~" } else { "Hiện không có nhạc nào đang phát đâu $(Get-OwnerDisplayName) ạ~" })
                         } else {
                             $replyLines = @(if ($mKilled -gt 0) { "Đã tắt nhạc thành công." } else { "Hiện không có nhạc đang phát." })
                         }
@@ -16015,9 +16035,9 @@ while ($true) {
                         $okRv = ($okRv1 -or $okRv2)
                         Write-BridgeLog "[AI-BOTMIC] vol $newRv -> live=$okRv"
                         if ($okRv) {
-                            $replyLines = @("Hai~ Em chỉnh âm lượng loa phòng thành ${newRv}% cho Onii-chan rồi nha~ (0–200%).")
+                            $replyLines = @("Em chỉnh âm lượng loa phòng thành ${newRv}% cho $(Get-OwnerDisplayName) rồi nha~ (0–200%).")
                         } else {
-                            $replyLines = @("Hai~ Em đã đặt sẵn mức loa phòng là ${newRv}% (sẽ áp dụng ngay khi bật /AI botmic).")
+                            $replyLines = @("Em đã đặt sẵn mức loa phòng là ${newRv}% cho $(Get-OwnerDisplayName) rồi ạ~ (sẽ áp dụng ngay khi bật /AI botmic).")
                         }
                     } elseif ($act -eq "music_vol") {
                         $rawNum = if ($plan.arg -match '(\d{1,3})') { [int]$Matches[1] } else { 45 }
@@ -16029,7 +16049,7 @@ while ($true) {
                             $okRv2 = [MwAiVoiceHub]::SetVolAll($newRv)
                             $okRv = ($okRv1 -or $okRv2)
                             Write-BridgeLog "[AI-BOTMIC] vol(via music_vol) $newRv -> live=$okRv"
-                            $replyLines = @("Hai~ Em chỉnh âm lượng loa phòng thành ${newRv}% cho Onii-chan rồi nha~ (0–200%).")
+                            $replyLines = @("Em chỉnh âm lượng loa phòng thành ${newRv}% cho $(Get-OwnerDisplayName) rồi nha~ (0–200%).")
                         } else {
                             $vNum = [Math]::Max(0, [Math]::Min(100, $rawNum))
                             $okV = [MwMusicPlayer]::SendPipeCmd("VOL $vNum")
