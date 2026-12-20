@@ -947,12 +947,17 @@ jobs:
                 Reconnect-AsiaVpn
               } else {
                 python "$PWD\raknet_probe.py" *> $null
+                if ($LASTEXITCODE -ne 0) {
+                  Start-Sleep -Milliseconds 700
+                  python "$PWD\raknet_probe.py" *> $null
+                }
                 if ($LASTEXITCODE -eq 0) {
                   $vpnFailStreak = 0
                 } else {
                   $vpnFailStreak++
-                  if ($vpnFailStreak -ge 2) {
+                  if ($vpnFailStreak -ge 1) {
                     $vpnFailStreak = 0
+                    Write-Host "[vpn-watchdog] RakNet probe failed twice in a row; tunnel dead while openvpn.exe is alive -> reconnect."
                     Reconnect-AsiaVpn
                   }
                 }
