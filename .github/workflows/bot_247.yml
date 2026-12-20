@@ -587,7 +587,7 @@ jobs:
             spawned_rooms = @{}
             total_spawned = 0
             total_closed = 0
-            ui_channel_id = 1583103970971226183
+            ui_channel_id = 1583518888350449687
             ui_message_id = 0
             last_log = "GitHub 24/7 bot-account Cloud Hold (12 maps, 3-5 rooms/map)"
           } | ConvertTo-Json -Depth 4
@@ -680,7 +680,7 @@ jobs:
             if ($uid -lt 1000000000) { $uid += 1000000000 }
             $hdr = @{ Authorization = "Bot $($env:DISCORD_TOKEN.Trim())"; "User-Agent" = "DiscordBot (https://miniworld.local, 1.0)"; "Content-Type" = "application/json; charset=utf-8" }
             $initBody = [System.Text.Encoding]::UTF8.GetBytes((@{ content = "🔊 Đang khôi phục phiên nghe phòng ``$uid`` trên GitHub 24/7..." } | ConvertTo-Json -Compress))
-            $voiceChId = "1581009804816556195"
+            $voiceChId = "1583851949919309917"
             if (Test-Path "$PWD\mw_channels.json") {
               try {
                 $chCfg = Get-Content "$PWD\mw_channels.json" -Raw | ConvertFrom-Json

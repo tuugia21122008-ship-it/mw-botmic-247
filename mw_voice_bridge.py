@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import audioop
 import collections
+import ctypes
 import json
 import logging
 import os
@@ -21,6 +22,23 @@ import davey
 import discord
 import nacl.secret
 import pyaudiowpatch as pyaudio
+
+try:
+    import pywintypes
+    import win32file
+    import win32pipe
+except Exception:
+    pywintypes = None
+    win32file = None
+    win32pipe = None
+
+try:
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CancelIoEx.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    _kernel32.CancelIoEx.restype = ctypes.c_int
+    _kernel32_cancel_io_ex = _kernel32.CancelIoEx
+except Exception:
+    _kernel32_cancel_io_ex = None
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(BASE_DIR, "voice_bridge.log")
@@ -53,7 +71,7 @@ def resolve_default_voice_channel() -> int:
             return int(cid)
     except Exception:
         pass
-    return 1581009804816556195  # Gaming voice channel
+    return 1583110216487018571  # Voice channel
 
 
 def get_mw_voice_pids() -> tuple[int, ...] | None:
@@ -81,6 +99,228 @@ def is_mw_voice_running() -> bool:
     if pids is None:
         return True
     return len(pids) > 0
+
+
+class NamedPipePcmSource(discord.AudioSource):
+    """Pipe server that receives 48kHz stereo int16 PCM batches from mw_voice.exe --listen-pipe.
+
+    mw_voice.exe taps its own YouMe render stream in-process and writes audio to
+    \\\\.\\pipe\\<pipe_name>; this bridge hosts the server end and feeds Discord.
+    """
+
+    def __init__(self, pipe_name: str) -> None:
+        if not pipe_name:
+            raise RuntimeError("NamedPipePcmSource requires a pipe name")
+        if win32pipe is None or win32file is None or pywintypes is None:
+            raise RuntimeError("pywin32 is required for named-pipe audio capture")
+        self._pipe_name = pipe_name
+        self._pipe_path = r"\\.\pipe" + "\\" + pipe_name
+        self._buf = bytearray()
+        self._frames: collections.deque[bytes] = collections.deque(maxlen=25)
+        self._lock = threading.Lock()
+        self._closed = False
+        self._rate_state = None
+        self._frames_emitted = 0
+        self._non_silent_frames = 0
+        self._recent_max_rms = 0
+        self._cb_count = 0
+        self._last_cb_ts = time.monotonic()
+        self._priming = True
+        self._prime_waits = 0
+        self._underruns = 0
+        self._connected = False
+        self._ever_connected = False
+        self._conn_epoch = 0
+        self._rx_bytes = 0
+        self._handle = None
+        self._handle_lock = threading.Lock()
+        self._stop_evt = threading.Event()
+        self._thread = threading.Thread(target=self._reader_loop, name="mw-pcm-pipe", daemon=True)
+        self._thread.start()
+        log(f"[audio] Named pipe PCM server listening on {self._pipe_path}")
+
+    def _cancel_handle_io(self) -> None:
+        if _kernel32_cancel_io_ex is None:
+            return
+        with self._handle_lock:
+            h = self._handle
+        if h is None:
+            return
+        try:
+            _kernel32_cancel_io_ex(int(h), None)
+        except Exception:
+            pass
+
+    def _close_handle(self) -> None:
+        with self._handle_lock:
+            h = self._handle
+            self._handle = None
+        if h is not None:
+            try:
+                win32pipe.DisconnectNamedPipe(h)
+            except Exception:
+                pass
+            try:
+                win32file.CloseHandle(h)
+            except Exception:
+                pass
+
+    def _reader_loop(self) -> None:
+        while not self._closed and not self._stop_evt.is_set():
+            try:
+                h = win32pipe.CreateNamedPipe(
+                    self._pipe_path,
+                    win32pipe.PIPE_ACCESS_INBOUND,
+                    win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_WAIT,
+                    1,
+                    0,
+                    65536,
+                    0,
+                    None,
+                )
+            except Exception as exc:
+                if not self._closed:
+                    log(f"[audio] CreateNamedPipe failed ({exc}); retry in 0.5s")
+                self._stop_evt.wait(0.5)
+                continue
+            with self._handle_lock:
+                if self._closed:
+                    try:
+                        win32file.CloseHandle(h)
+                    except Exception:
+                        pass
+                    break
+                self._handle = h
+            try:
+                try:
+                    win32pipe.ConnectNamedPipe(h, None)
+                except pywintypes.error as cerr:
+                    if getattr(cerr, "winerror", None) != 535:  # ERROR_PIPE_CONNECTED
+                        if self._closed:
+                            break
+                        raise
+                if self._closed:
+                    break
+                with self._lock:
+                    self._connected = True
+                    self._ever_connected = True
+                    self._conn_epoch += 1
+                    epoch = self._conn_epoch
+                log(f"[audio] PCM pipe connected (pipe={self._pipe_name}, epoch={epoch})")
+                while not self._closed:
+                    try:
+                        _rc, data = win32file.ReadFile(h, 16384)
+                    except pywintypes.error as rerr:
+                        if not self._closed:
+                            winerr = getattr(rerr, "winerror", None)
+                            if winerr in (109, 232, 233):  # broken pipe / closing / not connected
+                                log(f"[audio] PCM pipe disconnected (err={winerr}) -> waiting for writer")
+                            else:
+                                log(f"[audio] PCM pipe read error ({rerr}) -> waiting for writer")
+                        break
+                    if not data:
+                        if not self._closed:
+                            log("[audio] PCM pipe EOF -> waiting for writer")
+                        break
+                    self._on_pcm_bytes(bytes(data))
+            except Exception as exc:
+                if not self._closed:
+                    log(f"[audio] PCM pipe session error: {exc}")
+            finally:
+                with self._lock:
+                    self._connected = False
+                self._close_handle()
+                self._stop_evt.wait(0.2)
+
+    def _on_pcm_bytes(self, data: bytes) -> None:
+        n = len(data) & ~1
+        if n <= 0:
+            return
+        pcm = data[:n]
+        now = time.monotonic()
+        with self._lock:
+            self._cb_count += 1
+            self._last_cb_ts = now
+            self._rx_bytes += n
+            self._buf.extend(pcm)
+            while len(self._buf) >= FRAME_BYTES:
+                self._frames.append(bytes(self._buf[:FRAME_BYTES]))
+                del self._buf[:FRAME_BYTES]
+            if len(self._buf) > FRAME_BYTES * 8:
+                del self._buf[:-FRAME_BYTES]
+
+    def reset_jitter_buffer(self) -> None:
+        with self._lock:
+            self._frames.clear()
+            self._buf.clear()
+            self._rate_state = None
+            self._priming = True
+            self._prime_waits = 0
+            self._underruns = 0
+
+    def read(self) -> bytes:
+        if self._closed:
+            return b""
+        self._frames_emitted += 1
+        fr = None
+        with self._lock:
+            while len(self._frames) > 10:
+                self._frames.popleft()
+            if self._priming:
+                if len(self._frames) >= 3 or (self._frames and self._prime_waits >= 4):
+                    self._priming = False
+                    self._prime_waits = 0
+                    fr = self._frames.popleft()
+                else:
+                    if self._frames:
+                        self._prime_waits += 1
+                    else:
+                        self._prime_waits = 0
+            else:
+                if self._frames:
+                    fr = self._frames.popleft()
+                else:
+                    self._underruns += 1
+                    self._priming = True
+                    self._prime_waits = 0
+        if fr is not None:
+            rms = audioop.rms(fr, 2)
+            if rms > 20:
+                self._non_silent_frames += 1
+            if rms > self._recent_max_rms:
+                self._recent_max_rms = rms
+            return fr
+        return SILENCE_FRAME
+
+    def is_opus(self) -> bool:
+        return False
+
+    def is_connected(self) -> bool:
+        return (not self._closed) and self._connected
+
+    def is_reader_alive(self) -> bool:
+        return (not self._closed) and self._thread.is_alive()
+
+    def is_stream_active(self) -> bool:
+        return self.is_connected() and self._thread.is_alive()
+
+    def cleanup(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._stop_evt.set()
+        # Cancel any pending ConnectNamedPipe/ReadFile before joining so cleanup
+        # never blocks the event loop while mw_voice.exe still holds the pipe.
+        self._cancel_handle_io()
+        try:
+            self._thread.join(timeout=1.5)
+        except Exception:
+            pass
+        if self._thread.is_alive():
+            log("[audio] PCM pipe reader thread did not exit within 1.5s")
+        else:
+            self._close_handle()
+        log(f"[audio] Closed PCM pipe source (frames_emitted={self._frames_emitted}, rx_bytes={self._rx_bytes})")
 
 
 class WasapiLoopbackSource(discord.AudioSource):
@@ -114,48 +354,38 @@ class WasapiLoopbackSource(discord.AudioSource):
                 seen_idx.add(idx)
                 candidates.append(dev_info)
 
-        # 1) Prefer Cable 1 WASAPI Loopback ('CABLE Input (VB-Audio Virtual Cable) [Loopback]'), NEVER Hi-Fi Cable (Cable 2).
+        # Fail-closed feedback guard: accept ONLY a VB-Audio virtual cable loopback.
+        # Never fall back to the default speakers/headset loopback, which would capture
+        # Discord monitor output and re-inject it into the voice channel.
+        def is_virtual_cable(name: str) -> bool:
+            nm = name.lower()
+            if "hi-fi" in nm or "hifi" in nm:
+                return False
+            return ("cable" in nm and "input" in nm) or "vb-audio" in nm or "virtual cable" in nm
+
+        # 1) Virtual cable WASAPI loopback ('CABLE Input (VB-Audio Virtual Cable) [Loopback]'), NEVER Hi-Fi Cable (Cable 2).
         try:
             for cand in self._pa.get_loopback_device_info_generator():
-                nm = str(cand.get("name", "")).lower()
-                if "cable input" in nm and "hi-fi" not in nm and "hifi" not in nm:
+                nm = str(cand.get("name", ""))
+                if is_virtual_cable(nm):
                     add_cand(cand)
         except Exception:
             pass
 
-        # 2) Fallback: default WASAPI loopback (local PC speakers/headset or Cable 1 default playback)
-        try:
-            def_lb = self._pa.get_default_wasapi_loopback()
-            if def_lb and "hi-fi" not in str(def_lb.get("name", "")).lower() and "hifi" not in str(def_lb.get("name", "")).lower():
-                add_cand(def_lb)
-        except Exception as exc1:
-            log(f"[audio] get_default_wasapi_loopback failed ({exc1}), scanning fallbacks...")
-
-        # 3) Fallback: any other non-Hi-Fi WASAPI loopback
-        try:
-            for cand in self._pa.get_loopback_device_info_generator():
-                nm = str(cand.get("name", "")).lower()
-                if "hi-fi" not in nm and "hifi" not in nm:
-                    add_cand(cand)
-        except Exception:
-            pass
-
-        # 4) Fallback: VB-Cable Recording pin ('CABLE Output', not Hi-Fi) or Stereo Mix
+        # 2) Fallback: VB-Cable recording pin ('CABLE Output', not Hi-Fi), still a virtual cable only.
         try:
             for i in range(self._pa.get_device_count()):
                 info = self._pa.get_device_info_by_index(i)
                 if int(info.get("maxInputChannels", 0)) > 0:
-                    nm = str(info.get("name", "")).lower()
-                    if "hi-fi" in nm or "hifi" in nm:
-                        continue
-                    if "cable output" in nm or "cable" in nm or "stereo mix" in nm:
+                    nm = str(info.get("name", ""))
+                    if is_virtual_cable(nm) and "output" in nm.lower():
                         add_cand(info)
         except Exception:
             pass
 
         if not candidates:
             self._pa.terminate()
-            raise RuntimeError("No audio loopback or VB-Cable device found")
+            raise RuntimeError("No virtual audio cable (VB-Audio CABLE Input) found; refusing speaker loopback (feedback guard)")
 
         opened = False
         last_open_err = None
@@ -227,8 +457,13 @@ class WasapiLoopbackSource(discord.AudioSource):
 
     def reset_jitter_buffer(self) -> None:
         with self._lock:
+            self._frames.clear()
+            self._buf.clear()
+            self._rate_state = None
             self._priming = True
             self._prime_waits = 0
+            self._underruns = 0
+            self._last_cb_ts = time.monotonic()
 
     def read(self) -> bytes:
         if self._closed:
@@ -563,7 +798,7 @@ class DiscordToYouMeReceiver:
         self._close_output_stream()
 
 
-async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: bool, max_duration: float) -> int:
+async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: bool, max_duration: float, pcm_pipe: str = "") -> int:
     intents = discord.Intents.none()
     intents.guilds = True
     intents.voice_states = True
@@ -572,6 +807,12 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
     stop_event = asyncio.Event()
     started_at = time.monotonic()
     bridge_started = False
+    use_pipe = bool((pcm_pipe or "").strip())
+
+    def make_audio_source():
+        if use_pipe:
+            return NamedPipePcmSource(pcm_pipe.strip())
+        return WasapiLoopbackSource()
 
     def request_stop(reason: str) -> None:
         if not stop_event.is_set():
@@ -687,12 +928,12 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                 log(f"[!] Re-assert OP 5 SPEAKING failed ({reason}): {serr}")
 
         try:
-            source = WasapiLoopbackSource()
+            source = make_audio_source()
 
             async def connect_and_play() -> discord.VoiceClient:
                 nonlocal source, receiver
                 if source is None or source._closed:
-                    source = WasapiLoopbackSource()
+                    source = make_audio_source()
                 existing_vc = getattr(getattr(ch, "guild", None), "voice_client", None)
                 if existing_vc is not None:
                     try:
@@ -705,7 +946,7 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                 log(f"[+] Connected to voice channel '{ch.name}' ({ch.id}) dave_ver={dave_ver}")
                 if not new_vc.is_playing():
                     new_vc.play(source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
-                log("[+] Streaming WASAPI loopback -> Discord Voice")
+                log("[+] Streaming " + (f"PCM named pipe ({pcm_pipe})" if use_pipe else "WASAPI loopback") + " -> Discord Voice")
                 if receiver is None:
                     receiver = DiscordToYouMeReceiver(new_vc)
                 else:
@@ -740,7 +981,8 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
             prev_dave_epoch = None
             prev_dave_tx_seq = diag["dave_tx_seq"]
             prev_listeners: set[int] = set()
-            prev_voice_pids = await asyncio.to_thread(get_mw_voice_pids)
+            prev_pipe_connected = False
+            prev_pipe_epoch = 0
             silent_ticks = 0
             last_audio_frames_seen = source._non_silent_frames if source is not None else 0
             last_speak_audio_frames = last_audio_frames_seen
@@ -789,15 +1031,18 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     if uid != my_id and not getattr(vst, "deaf", False) and not getattr(vst, "self_deaf", False)
                 ]
 
-                cur_voice_pids = await asyncio.to_thread(get_mw_voice_pids)
-                voice_pid_rotated = (
-                    cur_voice_pids is not None
-                    and prev_voice_pids is not None
-                    and len(cur_voice_pids) > 0
-                    and cur_voice_pids != prev_voice_pids
-                )
-                if cur_voice_pids is not None and len(cur_voice_pids) > 0:
-                    prev_voice_pids = cur_voice_pids
+                cur_voice_pids = None if use_pipe else await asyncio.to_thread(get_mw_voice_pids)
+
+                if use_pipe:
+                    # Listener-specific liveness: only this listener's pipe connection matters.
+                    this_connected = bool(source is not None and source.is_connected())
+                    this_epoch = int(getattr(source, "_conn_epoch", 0)) if source is not None else 0
+                    pipe_reconnected = (this_connected and (not prev_pipe_connected or this_epoch != prev_pipe_epoch))
+                    if this_connected:
+                        prev_pipe_connected = True
+                        prev_pipe_epoch = this_epoch
+                    else:
+                        prev_pipe_connected = False
 
                 if is_conn:
                     attach_voice_diag_hooks(vc)
@@ -817,24 +1062,24 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                             receiver.reattach(vc)
                         await reassert_speaking(vc, "ws_recovered", toggle=True)
 
-                    if voice_pid_rotated:
-                        log(f"[audio] Detected mw_voice.exe room switch (pids={cur_voice_pids}) -> resetting jitter buffer & OP 5")
+                    if use_pipe and pipe_reconnected:
+                        log(f"[audio] Listener PCM pipe connected (pipe={pcm_pipe}, epoch={prev_pipe_epoch}) -> resetting jitter buffer & OP 5")
                         if source is not None:
                             source.reset_jitter_buffer()
-                        await reassert_speaking(vc, "room_switch", toggle=True)
+                        await reassert_speaking(vc, "pipe_connected", toggle=True)
 
                     if not vc.is_playing():
                         try:
                             if source is None or source._closed:
-                                log("[audio] Loopback source closed -> reopening fresh WASAPI loopback stream")
-                                source = WasapiLoopbackSource()
+                                log("[audio] Audio source closed -> reopening fresh capture source")
+                                source = make_audio_source()
                             vc.play(source, after=lambda err: log(f"[audio] player stopped err={err}") if err else None)
                             frames_stalled_streak = 0
                             cb_stalled_streak = 0
                             last_frames_emitted = source._frames_emitted
                             last_cb_count = source._cb_count
                             await reassert_speaking(vc, "player_resumed", toggle=False)
-                            log("[+] Resumed WASAPI loopback player")
+                            log("[+] Resumed audio player")
                         except Exception as play_err:
                             log(f"[!] Resume player failed: {play_err}")
                     elif source is not None:
@@ -859,13 +1104,13 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                             cb_stalled_streak = 0
 
                         if need_reopen_audio:
-                            log(f"[!] Audio stalled ({reopen_reason}) -> swapping fresh loopback source")
+                            log(f"[!] Audio stalled ({reopen_reason}) -> swapping fresh capture source")
                             old_source = source
                             new_source = None
                             try:
-                                new_source = WasapiLoopbackSource()
+                                new_source = make_audio_source()
                             except Exception as reopen_err:
-                                log(f"[!] Failed to reopen WASAPI loopback source: {reopen_err}")
+                                log(f"[!] Failed to reopen audio source: {reopen_err}")
                                 frames_stalled_streak = 0
                                 cb_stalled_streak = 0
                             if new_source is not None:
@@ -904,6 +1149,8 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                                     cb_stalled_streak = 0
                                     last_frames_emitted = source._frames_emitted
                                     last_cb_count = source._cb_count
+                                    prev_pipe_connected = False
+                                    prev_pipe_epoch = 0
                                     await reassert_speaking(vc, "audio_reopened", toggle=True)
 
                     # Re-assert OP 5 SPEAKING on DAVE transitions, new listeners, wake-from-silence, and periodic keepalive.
@@ -1008,7 +1255,15 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     request_stop("max_duration_reached")
                     break
                 if watch_voice:
-                    if cur_voice_pids is None or len(cur_voice_pids) > 0:
+                    if use_pipe:
+                        if source is not None and source.is_connected():
+                            missing_voice_streak = 0
+                        else:
+                            missing_voice_streak += 1
+                            if missing_voice_streak >= 15:
+                                request_stop("pcm_pipe_closed")
+                                break
+                    elif cur_voice_pids is None or len(cur_voice_pids) > 0:
                         missing_voice_streak = 0
                     else:
                         missing_voice_streak += 1
@@ -1066,6 +1321,8 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
                     last_frames_emitted = -1
                     last_cb_count = -1
                     last_ws_id = 0
+                    prev_pipe_connected = False
+                    prev_pipe_epoch = 0
                     prev_dave_ready = None
                     prev_dave_epoch = None
                     prev_enc_ok = -1
@@ -1136,6 +1393,7 @@ async def run_bridge(token: str, channel_id: int, stop_file: str, watch_voice: b
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--channel-id", type=int, default=0)
+    ap.add_argument("--pcm-pipe", default="")
     ap.add_argument("--token-file", default=os.path.join(BASE_DIR, "token.txt"))
     ap.add_argument("--stop-file", default=STOP_FILE_DEFAULT)
     ap.add_argument("--no-watch-voice", action="store_true")
@@ -1170,8 +1428,8 @@ def main() -> int:
         lg = logging.getLogger(lname)
         lg.setLevel(logging.INFO)
         lg.addHandler(fh)
-    log(f"[*] Starting mw_voice_bridge.py (pid={os.getpid()}, channel={ch_id}, watch_voice={not args.no_watch_voice})")
-    return asyncio.run(run_bridge(token, ch_id, args.stop_file, not args.no_watch_voice, args.duration))
+    log(f"[*] Starting mw_voice_bridge.py (pid={os.getpid()}, channel={ch_id}, watch_voice={not args.no_watch_voice}, pcm_pipe={args.pcm_pipe or '-'})")
+    return asyncio.run(run_bridge(token, ch_id, args.stop_file, not args.no_watch_voice, args.duration, args.pcm_pipe))
 
 
 if __name__ == "__main__":

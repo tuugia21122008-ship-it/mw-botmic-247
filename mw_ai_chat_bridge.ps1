@@ -2350,8 +2350,8 @@ function Sync-HeadlessRoomRoster([bool]$force = $false) {
 }
 
 $script:IsGithubRunner = ($env:GITHUB_ACTIONS -eq "true" -or $env:GITHUB_ACTIONS -eq "1")
-$script:AiLeaseChId = "1583104003095527454"
-$script:AiLeaseMsgId = "1583112025326755982"
+$script:AiLeaseChId = ""
+$script:AiLeaseMsgId = ""
 $script:AiLeaseConfigMtime = [DateTime]::MinValue
 $script:LastAiLeaseSyncUtc = [DateTime]::MinValue
 $script:LastAiLeaseCheckUtc = [DateTime]::MinValue
@@ -10521,11 +10521,11 @@ function Get-MwDiscordChannelId([string]$key = "radar", [bool]$forceReload = $fa
     try { if (Test-Path $chPath) { $curMt = (Get-Item -LiteralPath $chPath -ErrorAction SilentlyContinue).LastWriteTimeUtc } } catch {}
     if ($forceReload -or (-not $script:MwDiscordChannelsCache) -or ($curMt -ne [DateTime]::MinValue -and $curMt -ne $script:MwDiscordChannelsMtime)) {
         $map = @{
-            radar      = "1583104139989360783"
-            voice_chat = "1581009804816556195"
-            watch      = "1583104003095527454"
-            security   = "1583104078429552694"
-            cloud      = "1583103970971226183"
+            radar      = ""
+            voice_chat = "1583110216487018571"
+            watch      = ""
+            security   = ""
+            cloud      = ""
         }
         try {
             if (Test-Path $chPath) {
