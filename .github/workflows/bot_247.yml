@@ -40,6 +40,10 @@ on:
         description: "Nội bộ: tự chuyển tiếp mw_antibotmic_maps.json (?antibotmicmap 24/7) qua chu kỳ 5h30p"
         required: false
         default: ""
+      watch_b64:
+        description: "Nội bộ: tự chuyển tiếp mw_watch.json (auto khóa mic 24/7) qua chu kỳ 5h30p"
+        required: false
+        default: ""
   schedule:
     # Safety watchdog every 15 minutes at off-peak minutes to avoid GitHub :00/:30 cron drops.
     - cron: "7,22,37,52 * * * *"
@@ -124,13 +128,15 @@ jobs:
               print(f"Snapshot restore skipped ({exc}); dispatching with default inputs.")
 
           cmd = ["gh", "workflow", "run", "bot_247.yml"]
-          for key in ("room_uid", "lag_uid", "lag_mode", "lag_ch", "lag_hits", "lag_b64", "xoa_b64", "perm_b64", "mapguard_b64"):
+          for key in ("room_uid", "lag_uid", "lag_mode", "lag_ch", "lag_hits", "lag_b64", "xoa_b64", "perm_b64", "mapguard_b64", "watch_b64"):
               val = str(state.get(key) or "").strip()
               if not val:
                   continue
               if key == "lag_hits" and val == "0":
                   continue
               if key in ("lag_b64", "xoa_b64", "perm_b64", "mapguard_b64") and len(val) > 28000:
+                  continue
+              if key == "watch_b64" and len(val) > 50000:
                   continue
               cmd.extend(["-f", f"{key}={val}"])
 
@@ -500,8 +506,9 @@ jobs:
           LAG_B64: ${{ inputs.lag_b64 || '' }}
           XOA_B64: ${{ inputs.xoa_b64 || '' }}
           MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
+          WATCH_B64: ${{ inputs.watch_b64 || '' }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:AUTO_ROOM_UID) -and [string]::IsNullOrWhiteSpace($env:SNAP_LAG_UID) -and [string]::IsNullOrWhiteSpace($env:LAG_B64) -and [string]::IsNullOrWhiteSpace($env:XOA_B64) -and [string]::IsNullOrWhiteSpace($env:PERM_B64) -and [string]::IsNullOrWhiteSpace($env:MAPGUARD_B64)) {
+          if ([string]::IsNullOrWhiteSpace($env:AUTO_ROOM_UID) -and [string]::IsNullOrWhiteSpace($env:SNAP_LAG_UID) -and [string]::IsNullOrWhiteSpace($env:LAG_B64) -and [string]::IsNullOrWhiteSpace($env:XOA_B64) -and [string]::IsNullOrWhiteSpace($env:PERM_B64) -and [string]::IsNullOrWhiteSpace($env:MAPGUARD_B64) -and [string]::IsNullOrWhiteSpace($env:WATCH_B64)) {
             try {
               $runsJson = gh api "repos/$($env:GH_REPO)/actions/workflows/bot_247.yml/runs?per_page=10"
               $runs = ($runsJson | ConvertFrom-Json).workflow_runs | Where-Object { $_.id -ne [int64]$env:GITHUB_RUN_ID -and $_.status -eq 'completed' }
@@ -515,7 +522,7 @@ jobs:
                   $snapFile = Join-Path $tmpSnapDir "bot_state_snapshot.json"
                   if (Test-Path $snapFile) {
                     $ps = Get-Content $snapFile -Raw | ConvertFrom-Json
-                    if (-not [string]::IsNullOrWhiteSpace($ps.room_uid) -or -not [string]::IsNullOrWhiteSpace($ps.lag_uid) -or -not [string]::IsNullOrWhiteSpace($ps.lag_b64) -or -not [string]::IsNullOrWhiteSpace($ps.xoa_b64) -or -not [string]::IsNullOrWhiteSpace($ps.perm_b64) -or -not [string]::IsNullOrWhiteSpace($ps.mapguard_b64)) {
+                    if (-not [string]::IsNullOrWhiteSpace($ps.room_uid) -or -not [string]::IsNullOrWhiteSpace($ps.lag_uid) -or -not [string]::IsNullOrWhiteSpace($ps.lag_b64) -or -not [string]::IsNullOrWhiteSpace($ps.xoa_b64) -or -not [string]::IsNullOrWhiteSpace($ps.perm_b64) -or -not [string]::IsNullOrWhiteSpace($ps.mapguard_b64) -or -not [string]::IsNullOrWhiteSpace($ps.watch_b64)) {
                       if (-not [string]::IsNullOrWhiteSpace($ps.room_uid)) { $env:AUTO_ROOM_UID = "$($ps.room_uid)" }
                       if (-not [string]::IsNullOrWhiteSpace($ps.lag_uid)) { $env:SNAP_LAG_UID = "$($ps.lag_uid)" }
                       if (-not [string]::IsNullOrWhiteSpace($ps.lag_mode)) { $env:SNAP_LAG_MODE = "$($ps.lag_mode)" }
@@ -525,6 +532,7 @@ jobs:
                       if (-not [string]::IsNullOrWhiteSpace($ps.xoa_b64)) { $env:XOA_B64 = "$($ps.xoa_b64)" }
                       if (-not [string]::IsNullOrWhiteSpace($ps.perm_b64)) { $env:PERM_B64 = "$($ps.perm_b64)" }
                       if (-not [string]::IsNullOrWhiteSpace($ps.mapguard_b64)) { $env:MAPGUARD_B64 = "$($ps.mapguard_b64)" }
+                      if (-not [string]::IsNullOrWhiteSpace($ps.watch_b64)) { $env:WATCH_B64 = "$($ps.watch_b64)" }
                       Write-Host "[+] Auto-recovered non-empty bot-state-snapshot from run $($r.id) (blank dispatch protection)"
                       break
                     }
@@ -603,6 +611,16 @@ jobs:
               Write-Host "[!] Ignored invalid mapguard_b64: $_"
             }
           }
+          if (-not [string]::IsNullOrWhiteSpace($env:WATCH_B64)) {
+            try {
+              $watchJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:WATCH_B64.Trim()))
+              $null = $watchJson | ConvertFrom-Json
+              [System.IO.File]::WriteAllText("$PWD\mw_watch.json", $watchJson, (New-Object System.Text.UTF8Encoding($false)))
+              Write-Host "[+] Applied carried-over mw_watch.json from previous 5h30m cycle"
+            } catch {
+              Write-Host "[!] Ignored invalid watch_b64: $_"
+            }
+          }
 
           # Allow mw_bot.exe and mw_voice.exe UDP traffic through Windows Firewall
           New-NetFirewallRule -DisplayName "mw_bot_all_in" -Direction Inbound -Program "$PWD\mw_bot.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
@@ -673,6 +691,7 @@ jobs:
             xoa_b64      = "$env:XOA_B64"
             perm_b64     = "$env:PERM_B64"
             mapguard_b64 = "$env:MAPGUARD_B64"
+            watch_b64    = "$env:WATCH_B64"
           } | ConvertTo-Json -Compress
           [System.IO.File]::WriteAllText("$env:RUNNER_TEMP\bot_state_snapshot.json", $snap, (New-Object System.Text.UTF8Encoding($false)))
 
@@ -697,6 +716,7 @@ jobs:
           SNAP_XOA_B64: ${{ inputs.xoa_b64 || '' }}
           SNAP_PERM_B64: ${{ inputs.perm_b64 || '' }}
           SNAP_MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
+          SNAP_WATCH_B64: ${{ inputs.watch_b64 || '' }}
           MW_AUTO_BOTLAG_UID: ${{ inputs.lag_uid || vars.MW_AUTO_BOTLAG_UID || '' }}
           MW_AUTO_BOTLAG_MODE: ${{ inputs.lag_mode || vars.MW_AUTO_BOTLAG_MODE || 'single' }}
           MW_AUTO_BOTLAG_CH: ${{ inputs.lag_ch || '' }}
@@ -948,6 +968,7 @@ jobs:
                     xoa_b64      = "$env:SNAP_XOA_B64"
                     perm_b64     = "$env:SNAP_PERM_B64"
                     mapguard_b64 = "$env:SNAP_MAPGUARD_B64"
+                    watch_b64    = "$env:SNAP_WATCH_B64"
                   }
                   if (Test-Path "$PWD\mw_botlag_state.json") {
                     $st = Get-Content "$PWD\mw_botlag_state.json" -Raw | ConvertFrom-Json
@@ -979,6 +1000,9 @@ jobs:
                   }
                   if (Test-Path "$PWD\mw_antibotmic_maps.json") {
                     $curSnap.mapguard_b64 = [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$PWD\mw_antibotmic_maps.json"))
+                  }
+                  if (Test-Path "$PWD\mw_watch.json") {
+                    $curSnap.watch_b64 = [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$PWD\mw_watch.json"))
                   }
                   [System.IO.File]::WriteAllText("$env:RUNNER_TEMP\bot_state_snapshot.json", ($curSnap | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
                 } catch {}
@@ -1021,6 +1045,7 @@ jobs:
           FWD_XOA_B64: ${{ inputs.xoa_b64 || '' }}
           FWD_PERM_B64: ${{ inputs.perm_b64 || '' }}
           FWD_MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
+          FWD_WATCH_B64: ${{ inputs.watch_b64 || '' }}
         run: |
           $fwdLag = $env:FWD_LAG
           $fwdLagMode = $env:FWD_LAG_MODE
@@ -1074,6 +1099,13 @@ jobs:
               $fwdMapGuard = [System.Convert]::ToBase64String($mgBytes)
             } catch {}
           }
+          $fwdWatchB64 = $env:FWD_WATCH_B64
+          if (Test-Path "$PWD\mw_watch.json") {
+            try {
+              $watchBytes = [System.IO.File]::ReadAllBytes("$PWD\mw_watch.json")
+              $fwdWatchB64 = [System.Convert]::ToBase64String($watchBytes)
+            } catch {}
+          }
           $args = @("workflow", "run", "bot_247.yml")
           if (-not [string]::IsNullOrWhiteSpace($env:FWD_ROOM)) { $args += @("-f", "room_uid=$env:FWD_ROOM") }
           if (-not [string]::IsNullOrWhiteSpace($fwdLag)) {
@@ -1092,6 +1124,9 @@ jobs:
           }
           if (-not [string]::IsNullOrWhiteSpace($fwdMapGuard) -and $fwdMapGuard.Length -le 28000) {
             $args += @("-f", "mapguard_b64=$fwdMapGuard")
+          }
+          if (-not [string]::IsNullOrWhiteSpace($fwdWatchB64) -and $fwdWatchB64.Length -le 50000) {
+            $args += @("-f", "watch_b64=$fwdWatchB64")
           }
           $ok = $false
           for ($i = 1; $i -le 3; $i++) {
@@ -1130,6 +1165,7 @@ jobs:
           FWD_XOA_B64: ${{ inputs.xoa_b64 || '' }}
           FWD_PERM_B64: ${{ inputs.perm_b64 || '' }}
           FWD_MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
+          FWD_WATCH_B64: ${{ inputs.watch_b64 || '' }}
         run: |
           python3 - <<'PY'
           import datetime, io, json, os, subprocess, sys, time, zipfile
@@ -1202,6 +1238,7 @@ jobs:
               "xoa_b64": os.environ.get("FWD_XOA_B64", "").strip(),
               "perm_b64": os.environ.get("FWD_PERM_B64", "").strip(),
               "mapguard_b64": os.environ.get("FWD_MAPGUARD_B64", "").strip(),
+              "watch_b64": os.environ.get("FWD_WATCH_B64", "").strip(),
           }
           try:
               ar = run_cmd([
@@ -1239,6 +1276,8 @@ jobs:
               cmd.extend(["-f", f"perm_b64={fwd['perm_b64']}"])
           if fwd["mapguard_b64"] and len(fwd["mapguard_b64"]) <= 28000:
               cmd.extend(["-f", f"mapguard_b64={fwd['mapguard_b64']}"])
+          if fwd["watch_b64"] and len(fwd["watch_b64"]) <= 50000:
+              cmd.extend(["-f", f"watch_b64={fwd['watch_b64']}"])
 
           print("run-bot failed; dispatching immediate recovery workflow_dispatch with carried-over state...")
           for attempt in range(1, 4):
