@@ -929,7 +929,7 @@ jobs:
                 $blines = @(Get-Content "$PWD\bot_run.log" -Encoding UTF8 -ErrorAction SilentlyContinue)
                 if ($blines.Count -lt $printedBot) { $printedBot = 0 }
                 if ($blines.Count -gt $printedBot) {
-                  $blines[$printedBot..($blines.Count - 1)] | Where-Object { $_ -match '\[mapguard\]|\[startup\]|\[antibotmic\]|\[cloud\]|\[keeper\]|\[auto-botlag\]|\[auto-xoanguoi\]|\[botlag-extras\]|\[\+\] online:|exception|fatal' } | ForEach-Object { Write-Host "[BOT] $_" }
+                  $blines[$printedBot..($blines.Count - 1)] | Where-Object { $_ -match '\[mapguard\]|\[startup\]|\[antibotmic\]|\[cloud\]|\[keeper\]|\[auto-botlag\]|\[auto-xoanguoi\]|\[botlag-extras\]|\[\+\] online:|\[watch\]|exception|fatal' } | ForEach-Object { Write-Host "[BOT] $_" }
                   $printedBot = $blines.Count
                 }
               }
