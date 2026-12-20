@@ -745,12 +745,8 @@ jobs:
           MW_AUTO_BOTLAG_HITS: ${{ inputs.lag_hits || '0' }}
           MW_AUTO_XOANGUOI_UID: ${{ vars.MW_AUTO_XOANGUOI_UID || '' }}
           MW_AUTO_XOANGUOI_MODE: ${{ vars.MW_AUTO_XOANGUOI_MODE || 'single' }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          TOKENHARBOR_API_KEY: ${{ secrets.TOKENHARBOR_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          AI_PROVIDER: ${{ secrets.AI_PROVIDER }}
-          MW_AI_HEADLESS_ONLY: "1"
-          MW_AI_FOLLOW_UID: "1320892358"
+          MW_DISABLE_DISCORD_AI: "1"
+          # AI Discord da tat tren runner - chi chay tren dien thoai (run_ai_headless.bat)
           VN_OVPN_B64: ${{ secrets.VN_OVPN_B64 }}
         run: |
           try { tzutil /s "SE Asia Standard Time" | Out-Null; Write-Host "[+] Timezone set to UTC+7 (SE Asia Standard Time)" } catch {}
@@ -889,12 +885,7 @@ jobs:
 
           # Start mw_bot.exe FIRST so Discord Gateway comes online immediately (does not wait on OpenVPN recovery)
           $p = Start-Process -FilePath "$PWD\mw_bot.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
-          $aiFollowUid = if (-not [string]::IsNullOrWhiteSpace($env:MW_AI_FOLLOW_UID)) { $env:MW_AI_FOLLOW_UID.Trim() } else { "1320892358" }
-          $pAi = $null
-          if (Test-Path "$PWD\mw_ai_chat_bridge.ps1") {
-            $pAi = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile","-ExecutionPolicy","Bypass","-File","$PWD\mw_ai_chat_bridge.ps1","-HeadlessOnly","-FollowUid",$aiFollowUid) -WorkingDirectory "$PWD" -PassThru -NoNewWindow
-            Write-Host "[+] Started Headless /AI Bridge (PID=$($pAi.Id), FollowUid=$aiFollowUid)"
-          }
+          # AI bridge da tat tren runner - chi chay tren dien thoai
 
           $preOvpnAlive = @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count -gt 0
           $preProbeOk = $false
@@ -913,7 +904,6 @@ jobs:
           $loopTick = 0
           $vpnFailStreak = 0
           $botRestartCount = 0
-          $aiRestartCount = 0
           while ((Get-Date) -lt $deadline) {
             try {
               $loopTick++
@@ -973,16 +963,6 @@ jobs:
               } else {
                 if ($botRestartCount -gt 0 -and ($loopTick % 12) -eq 0) { $botRestartCount = 0 }
               }
-              if ($null -ne $pAi -and $pAi.HasExited) {
-                $aiRestartCount++
-                $aiBackoff = [Math]::Min(30, 5 * $aiRestartCount)
-                Write-Host "[!] mw_ai_chat_bridge.ps1 exited early (code=$($pAi.ExitCode), restart #$aiRestartCount), restarting in ${aiBackoff}s..."
-                Stop-Process -Name mw_chatwatch, mw_voice_relay -Force -ErrorAction SilentlyContinue
-                Start-Sleep -Seconds $aiBackoff
-                $pAi = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile","-ExecutionPolicy","Bypass","-File","$PWD\mw_ai_chat_bridge.ps1","-HeadlessOnly","-FollowUid",$aiFollowUid) -WorkingDirectory "$PWD" -PassThru -NoNewWindow
-              } elseif ($null -ne $pAi) {
-                if ($aiRestartCount -gt 0 -and ($loopTick % 12) -eq 0) { $aiRestartCount = 0 }
-              }
               if (($loopTick % 4) -eq 0) {
                 try {
                   $curSnap = [ordered]@{
@@ -1039,11 +1019,10 @@ jobs:
             }
             Start-Sleep -Seconds 15
           }
-          Write-Host "[*] 5h30m cycle complete, stopping mw_bot.exe and Headless /AI cleanly..."
+          Write-Host "[*] 5h30m cycle complete, stopping mw_bot.exe cleanly..."
           "stop" | Out-File -FilePath "$PWD\mw_voice_bridge.stop" -Encoding ascii
           Start-Sleep -Seconds 2
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          if ($null -ne $pAi) { Stop-Process -Id $pAi.Id -Force -ErrorAction SilentlyContinue }
           Stop-Process -Name mw_voice, mw_voice_relay, mw_chatwatch -Force -ErrorAction SilentlyContinue
 
       - name: Persist updated state snapshot for recovery & watchdog
