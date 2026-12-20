@@ -302,21 +302,43 @@ jobs:
 
           # Cable 1 ('CABLE Input') = Default Playback (YouMe listener -> Discord)
           # Cable 2 ('Hi-Fi Cable Output') = Default Recording (Discord mic -> Hi-Fi Cable Input -> YouMe talker)
-          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -ErrorAction SilentlyContinue | Out-Null
-          Install-Module -Name AudioDeviceCmdlets -Force -SkipPublisherCheck -ErrorAction SilentlyContinue
-          Import-Module AudioDeviceCmdlets -ErrorAction SilentlyContinue
+          # AudioDeviceCmdlets: install from pinned PSGallery package so pwsh 7 never depends on NuGet provider state.
+          $adcDir = "$env:RUNNER_TEMP\AudioDeviceCmdlets-3.1.0.2"
+          $adcDll = Join-Path $adcDir "AudioDeviceCmdlets.dll"
+          $adcPkg = "$env:RUNNER_TEMP\AudioDeviceCmdlets.3.1.0.2.nupkg"
+          $adcZip = "$env:RUNNER_TEMP\AudioDeviceCmdlets.3.1.0.2.zip"
+          $adcExpectedSha = "F4911B867C01FD6B391C51024131007598A81782A7B9D3AE77D6E266D5780DAC"
+          if (-not (Test-Path -LiteralPath $adcDll)) {
+            $adcOk = $false
+            for ($adcTry = 1; $adcTry -le 3 -and -not $adcOk; $adcTry++) {
+              try {
+                Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/package/AudioDeviceCmdlets/3.1.0.2" -OutFile $adcPkg -UseBasicParsing
+                $adcSha = (Get-FileHash -LiteralPath $adcPkg -Algorithm SHA256).Hash
+                if ($adcSha -ne $adcExpectedSha) { throw "SHA256 mismatch: $adcSha" }
+                Copy-Item -LiteralPath $adcPkg -Destination $adcZip -Force
+                Expand-Archive -LiteralPath $adcZip -DestinationPath $adcDir -Force
+                $adcOk = Test-Path -LiteralPath $adcDll
+              } catch {
+                Write-Host "[!] AudioDeviceCmdlets download attempt $adcTry/3 failed: $_"
+                Start-Sleep -Seconds 3
+              }
+            }
+          }
+          if (-not (Test-Path -LiteralPath $adcDll)) { throw "AudioDeviceCmdlets.dll not available" }
+          Import-Module $adcDll -Force -ErrorAction Stop
+          if (-not (Get-Command Get-AudioDevice -ErrorAction SilentlyContinue)) { throw "Get-AudioDevice not loaded from $adcDll" }
           $playDev = $null
           for ($waitAud = 0; $waitAud -lt 15; $waitAud++) {
-            $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE Input*" -and $_.Name -notlike "*Hi-Fi*" } | Select-Object -First 1
+            $playDev = Get-AudioDevice -List | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE Input*" -and $_.Name -notlike "*Hi-Fi*" } | Select-Object -First 1
             if ($playDev) { break }
             Start-Sleep -Seconds 1
           }
           if (-not $playDev) {
             Write-Host "[!] Warning: CABLE Input (VB-Audio Virtual Cable) not found after 15s wait; listing all Playback devices:"
-            Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" } | ForEach-Object { Write-Host "  [play] $($_.Name)" }
-            $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE*" -and $_.Name -notlike "*Hi-Fi*" } | Select-Object -First 1
+            Get-AudioDevice -List | Where-Object { $_.Type -eq "Playback" } | ForEach-Object { Write-Host "  [play] $($_.Name)" }
+            $playDev = Get-AudioDevice -List | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE*" -and $_.Name -notlike "*Hi-Fi*" } | Select-Object -First 1
           }
-          if (-not $playDev) { $playDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE*" } | Select-Object -First 1 }
+          if (-not $playDev) { $playDev = Get-AudioDevice -List | Where-Object { $_.Type -eq "Playback" -and $_.Name -like "*CABLE*" } | Select-Object -First 1 }
           if ($playDev) {
             Set-AudioDevice -ID $playDev.ID -DefaultOnly -ErrorAction SilentlyContinue | Out-Null
             Set-AudioDevice -ID $playDev.ID -CommunicationOnly -ErrorAction SilentlyContinue | Out-Null
@@ -324,8 +346,8 @@ jobs:
             Set-AudioDevice -PlaybackMute $false -ErrorAction SilentlyContinue | Out-Null
             Write-Host "[+] Set Default + Communication Playback Device: $($playDev.Name) (Volume=100%, Mute=False)"
           }
-          $recDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Recording" -and $_.Name -like "*Hi-Fi*" } | Select-Object -First 1
-          if (-not $recDev) { $recDev = Get-AudioDevice -List -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq "Recording" -and $_.Name -like "*CABLE*" } | Select-Object -First 1 }
+          $recDev = Get-AudioDevice -List | Where-Object { $_.Type -eq "Recording" -and $_.Name -like "*Hi-Fi*" } | Select-Object -First 1
+          if (-not $recDev) { $recDev = Get-AudioDevice -List | Where-Object { $_.Type -eq "Recording" -and $_.Name -like "*CABLE*" } | Select-Object -First 1 }
           if ($recDev) {
             Set-AudioDevice -ID $recDev.ID -DefaultOnly -ErrorAction SilentlyContinue | Out-Null
             Set-AudioDevice -ID $recDev.ID -CommunicationOnly -ErrorAction SilentlyContinue | Out-Null
