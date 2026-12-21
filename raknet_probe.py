@@ -33,12 +33,16 @@ def probe_once(ep: tuple[str, int], pad: int) -> bool:
     return False
 
 def main() -> int:
-    for pad in (1150, 530):
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(ENDPOINTS)) as ex:
-            futs = [ex.submit(probe_once, ep, pad) for ep in ENDPOINTS]
-            for f in concurrent.futures.as_completed(futs):
-                if f.result():
-                    return 0
+    tasks = [(ep, pad) for pad in (1150, 530) for ep in ENDPOINTS]
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=len(tasks))
+    try:
+        futs = [ex.submit(probe_once, ep, pad) for ep, pad in tasks]
+        for f in concurrent.futures.as_completed(futs):
+            if f.result():
+                ex.shutdown(wait=False, cancel_futures=True)
+                return 0
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
     return 1
 
 if __name__ == "__main__":

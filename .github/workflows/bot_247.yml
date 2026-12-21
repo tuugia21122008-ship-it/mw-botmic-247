@@ -443,11 +443,16 @@ jobs:
           }
 
           $subnets = @("43.0.0.0","47.52.0.0","47.74.0.0","47.75.0.0","47.89.0.0","47.90.0.0","47.91.0.0","47.106.0.0","47.252.0.0","49.51.0.0","101.32.0.0","119.8.0.0","119.28.0.0","124.156.0.0","124.243.0.0","128.1.45.0","129.226.0.0","150.109.0.0","155.102.59.0","156.59.130.0","162.62.0.0","164.52.1.0","170.106.0.0")
+          $allOvpn = @(Get-ChildItem "$ovpnDir\*.ovpn" | Sort-Object Name)
+          $prioOvpn = @($allOvpn | Where-Object { $_.Name -eq "00_secret_vn.ovpn" -or $_.Name -match '_(VN|SG|HK)_(udp|tcp)_' })
+          $candOvpn = if ($prioOvpn.Count -gt 0) { @($allOvpn | Select-Object -First 16) } else { @($allOvpn | Select-Object -First 6) }
+          Write-Host "[*] VPN preflight queue: total=$($allOvpn.Count) prio=$($prioOvpn.Count) testing=$($candOvpn.Count)"
           $connectedAsia = $false
-          foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn" | Sort-Object Name | Select-Object -First 24)) {
+          foreach ($cfgFile in $candOvpn) {
             $isSecret = ($cfgFile.Name -eq "00_secret_vn.ovpn")
+            $isPrio = ($isSecret -or $cfgFile.Name -match '_(VN|SG|HK)_(udp|tcp)_')
             $maxAttempts = if ($isSecret) { 2 } else { 1 }
-            $handshakeTimeout = if ($isSecret) { 20 } else { 12 }
+            $handshakeMs = if ($isSecret) { 20000 } elseif ($isPrio) { 12000 } else { 8000 }
             for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
               foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
               $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
@@ -458,19 +463,29 @@ jobs:
                 $ovpnArgs += "--disable-dco"
                 $extraTag = " (--disable-dco)"
               }
-              Write-Host "[*] Trying Asia Split-Tunnel: $($cfgFile.Name) [attempt $attempt/$maxAttempts, timeout=${handshakeTimeout}s]$extraTag"
+              Write-Host "[*] Trying Asia Split-Tunnel: $($cfgFile.Name) [attempt $attempt/$maxAttempts, timeout=$($handshakeMs/1000)s]$extraTag"
               $vp = Start-Process -FilePath $ovpnExe -ArgumentList $ovpnArgs -PassThru -WindowStyle Hidden
               $ready = $false
-              for ($t = 0; $t -lt $handshakeTimeout; $t++) {
-                Start-Sleep -Seconds 1
+              $fatalNow = $false
+              $waitedMs = 0
+              while ($waitedMs -lt $handshakeMs) {
+                Start-Sleep -Milliseconds 250
+                $waitedMs += 250
                 if ($vp.HasExited) { break }
-                if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
-                  $ready = $true
-                  break
+                if (Test-Path $logFile) {
+                  $rawLog = Get-Content $logFile -Raw -ErrorAction SilentlyContinue
+                  if ($rawLog -match "Initialization Sequence Completed") {
+                    $ready = $true
+                    break
+                  }
+                  if ($rawLog -match "AUTH_FAILED|Exiting due to fatal error") {
+                    $fatalNow = $true
+                    break
+                  }
                 }
               }
               if ($ready) {
-                Start-Sleep -Milliseconds 1500
+                Start-Sleep -Milliseconds 900
                 python "$PWD\raknet_probe.py"
                 if ($LASTEXITCODE -eq 0) {
                   Write-Host "[+] Asia Split-Tunnel READY via $($cfgFile.Name) (attempt $attempt/$maxAttempts$extraTag) -> RakNet 0x06 VERIFIED!"
@@ -484,7 +499,7 @@ jobs:
               if (Test-Path $logFile) {
                 $tailText = (Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue) -join "`n"
                 Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
-                if ($isSecret -and $tailText -match "AUTH_FAILED") {
+                if ($isSecret -and ($tailText -match "AUTH_FAILED" -or $fatalNow)) {
                   Set-Content -Path "$env:RUNNER_TEMP\secret_vpn_auth_failed.txt" -Value ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -Encoding ascii
                   if (-not $vp.HasExited) {
                     Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue
@@ -499,7 +514,7 @@ jobs:
                 try { $vp.WaitForExit(3000) | Out-Null } catch {}
               }
               foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
-              Start-Sleep -Milliseconds 500
+              Start-Sleep -Milliseconds 300
             }
             if ($connectedAsia) { break }
             if ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
@@ -775,6 +790,8 @@ jobs:
           if (Test-Path "$env:RUNNER_TEMP\active_vpn_ip.txt") {
             $script:activeVpnIp = (Get-Content "$env:RUNNER_TEMP\active_vpn_ip.txt" -Raw -ErrorAction SilentlyContinue).Trim()
           }
+          $script:nextFallbackSweepAt = $initNowUnix + 180
+          $script:lastVpnPollAt = 0L
           function Reconnect-AsiaVpn {
             if (-not $ovpnExe) { return $false }
             $nowUnix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
@@ -782,13 +799,17 @@ jobs:
               $script:badVpnUntil[$script:activeVpnIp] = $nowUnix + 300
               $script:activeVpnIp = ""
             }
+            $allowFallbackSweep = ($nowUnix -ge $script:nextFallbackSweepAt)
+            if (-not $allowFallbackSweep -and ($nowUnix - $script:lastVpnPollAt) -lt 30) {
+              return $false
+            }
+            $script:lastVpnPollAt = $nowUnix
             $expiredIps = @($script:badVpnUntil.Keys | Where-Object { $script:badVpnUntil[$_] -le $nowUnix })
             foreach ($eip in $expiredIps) { $script:badVpnUntil.Remove($eip) }
             $skipSet = New-Object System.Collections.Generic.HashSet[string]
             foreach ($k in $script:badVpnUntil.Keys) { [void]$skipSet.Add($k) }
             foreach ($pk in $script:permBadVpnIps) { [void]$skipSet.Add($pk) }
             $skipIps = @($skipSet)
-            Write-Host "[vpn-watchdog] Reconnecting Asia Split-Tunnel OpenVPN (cooldown=$($script:badVpnUntil.Count) perm=$($script:permBadVpnIps.Count) IPs)..."
             Get-Process -Name openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
             $ovpnDir = "$env:RUNNER_TEMP\ovpn_asia"
@@ -808,20 +829,36 @@ jobs:
               } catch {}
             }
             $env:OVPN_EXCLUDE_IPS = ($skipIps -join ",")
-            python "$PWD\fetch_asia.py" $ovpnDir | Out-Null
-            Remove-Item Env:OVPN_EXCLUDE_IPS -ErrorAction SilentlyContinue
-            if (@(Get-ChildItem "$ovpnDir\asia_*.ovpn" -ErrorAction SilentlyContinue).Count -eq 0 -and $script:badVpnUntil.Count -gt 0) {
-              Write-Host "[vpn-watchdog] All Asia VPNGate candidates in cooldown; resetting cooldown cache."
-              $script:badVpnUntil.Clear()
-              python "$PWD\fetch_asia.py" $ovpnDir | Out-Null
+            if ($allowFallbackSweep) {
+              $fetchOut = python "$PWD\fetch_asia.py" $ovpnDir 2>&1
+            } else {
+              $fetchOut = python "$PWD\fetch_asia.py" $ovpnDir --priority-only 2>&1
             }
-            foreach ($cfgFile in (Get-ChildItem "$ovpnDir\*.ovpn" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 24)) {
+            Remove-Item Env:OVPN_EXCLUDE_IPS -ErrorAction SilentlyContinue
+            $hasSecretActive = (Test-Path "$ovpnDir\00_secret_vn.ovpn") -and -not ($script:secretAuthFailedAt -gt 0 -and ($nowUnix - $script:secretAuthFailedAt) -lt 1800)
+            $allCand = @(Get-ChildItem "$ovpnDir\*.ovpn" -ErrorAction SilentlyContinue | Sort-Object Name)
+            if ($allCand.Count -eq 0 -and $allowFallbackSweep -and $script:badVpnUntil.Count -gt 0) {
+              $script:badVpnUntil.Clear()
+              $fetchOut = python "$PWD\fetch_asia.py" $ovpnDir 2>&1
+              $allCand = @(Get-ChildItem "$ovpnDir\*.ovpn" -ErrorAction SilentlyContinue | Sort-Object Name)
+            }
+            $prioCand = @($allCand | Where-Object { $_.Name -eq "00_secret_vn.ovpn" -or $_.Name -match '_(VN|SG|HK)_(udp|tcp)_' })
+            if (-not $allowFallbackSweep -and $prioCand.Count -eq 0 -and -not $hasSecretActive) {
+              return $false
+            }
+            $tryList = if ($prioCand.Count -gt 0) { @($allCand | Select-Object -First 16) } else { @($allCand | Select-Object -First 6) }
+            Write-Host "[vpn-watchdog] Reconnecting Asia VPN ($($fetchOut -join ' ') | sweep=$allowFallbackSweep try=$($tryList.Count) cooldown=$($script:badVpnUntil.Count) perm=$($script:permBadVpnIps.Count))..."
+            if (-not ($prioCand.Count -gt 0)) {
+              $script:nextFallbackSweepAt = $nowUnix + 180
+            }
+            foreach ($cfgFile in $tryList) {
               $isSecret = ($cfgFile.Name -eq "00_secret_vn.ovpn")
+              $isPrio = ($isSecret -or $cfgFile.Name -match '_(VN|SG|HK)_(udp|tcp)_')
               if ($isSecret -and $script:secretAuthFailedAt -gt 0 -and ($nowUnix - $script:secretAuthFailedAt) -lt 1800) {
                 continue
               }
               $maxAttempts = if ($isSecret) { 2 } else { 1 }
-              $handshakeTimeout = if ($isSecret) { 20 } else { 12 }
+              $handshakeMs = if ($isSecret) { 20000 } elseif ($isPrio) { 12000 } else { 8000 }
               $cfgFailed = $true
               for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
                 foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
@@ -833,19 +870,29 @@ jobs:
                   $ovpnArgs += "--disable-dco"
                   $extraTag = " (--disable-dco)"
                 }
-                Write-Host "[vpn-watchdog] Trying $($cfgFile.Name) [attempt $attempt/$maxAttempts, timeout=${handshakeTimeout}s]$extraTag"
+                Write-Host "[vpn-watchdog] Trying $($cfgFile.Name) [attempt $attempt/$maxAttempts, timeout=$($handshakeMs/1000)s]$extraTag"
                 $vp = Start-Process -FilePath $ovpnExe -ArgumentList $ovpnArgs -PassThru -WindowStyle Hidden
                 $ready = $false
-                for ($t = 0; $t -lt $handshakeTimeout; $t++) {
-                  Start-Sleep -Seconds 1
+                $fatalNow = $false
+                $waitedMs = 0
+                while ($waitedMs -lt $handshakeMs) {
+                  Start-Sleep -Milliseconds 250
+                  $waitedMs += 250
                   if ($vp.HasExited) { break }
-                  if ((Test-Path $logFile) -and ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match "Initialization Sequence Completed")) {
-                    $ready = $true
-                    break
+                  if (Test-Path $logFile) {
+                    $rawLog = Get-Content $logFile -Raw -ErrorAction SilentlyContinue
+                    if ($rawLog -match "Initialization Sequence Completed") {
+                      $ready = $true
+                      break
+                    }
+                    if ($rawLog -match "AUTH_FAILED|Exiting due to fatal error") {
+                      $fatalNow = $true
+                      break
+                    }
                   }
                 }
                 if ($ready) {
-                  Start-Sleep -Milliseconds 1500
+                  Start-Sleep -Milliseconds 900
                   python "$PWD\raknet_probe.py"
                   if ($LASTEXITCODE -eq 0) {
                     if ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
@@ -861,10 +908,10 @@ jobs:
                 if (Test-Path $logFile) {
                   $tailText = (Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue) -join "`n"
                   Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
-                  if ($tailText -match "AUTH_FAILED") {
+                  if ($tailText -match "AUTH_FAILED" -or $fatalNow) {
                     if ($isSecret) {
                       $script:secretAuthFailedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-                    } elseif ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
+                    } elseif (($tailText -match "AUTH_FAILED") -and $cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
                       [void]$script:permBadVpnIps.Add($Matches[1])
                     }
                     $authFailedNow = $true
@@ -876,14 +923,14 @@ jobs:
                 }
                 foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
                 if ($authFailedNow) { break }
-                Start-Sleep -Milliseconds 500
+                Start-Sleep -Milliseconds 300
               }
               if ($cfgFailed -and $cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
                 $badIp = $Matches[1]
                 $script:badVpnUntil[$badIp] = ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) + 300
               }
             }
-            Write-Host "[vpn-watchdog] Failed to recover Asia VPN on this pass; will retry later."
+            Write-Host "[vpn-watchdog] No working Asia VPN node on this pass (next fallback sweep in 180s; polling VN every 30s)."
             return $false
           }
 
@@ -929,7 +976,7 @@ jobs:
                 $blines = @(Get-Content "$PWD\bot_run.log" -Encoding UTF8 -ErrorAction SilentlyContinue)
                 if ($blines.Count -lt $printedBot) { $printedBot = 0 }
                 if ($blines.Count -gt $printedBot) {
-                  $blines[$printedBot..($blines.Count - 1)] | Where-Object { $_ -match '\[mapguard\]|\[startup\]|\[antibotmic\]|\[cloud\]|\[keeper\]|\[auto-botlag\]|\[auto-xoanguoi\]|\[botlag-extras\]|\[\+\] online:|\[watch\]|exception|fatal' } | ForEach-Object { Write-Host "[BOT] $_" }
+                  $blines[$printedBot..($blines.Count - 1)] | Where-Object { $_ -match '\[mapguard\]|\[startup\]|\[antibotmic\]|\[cloud\]|\[keeper\]|\[auto-botlag\]|\[auto-xoanguoi\]|\[botlag-extras\]|\[botlag-no1001\]|\[chatma\]|\[xoanguoi\]|\[gh-failover\]|\[\+\] online:|\[watch\]|exception|fatal' } | ForEach-Object { Write-Host "[BOT] $_" }
                   $printedBot = $blines.Count
                 }
               }
