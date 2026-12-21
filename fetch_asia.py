@@ -19,7 +19,6 @@ route 129.226.0.0 255.255.0.0 vpn_gateway
 route 150.109.0.0 255.255.0.0 vpn_gateway
 route 162.62.0.0 255.255.0.0 vpn_gateway
 route 170.106.0.0 255.255.0.0 vpn_gateway
-route 47.52.0.0 255.255.0.0 vpn_gateway
 route 47.74.0.0 255.255.0.0 vpn_gateway
 route 47.75.0.0 255.255.0.0 vpn_gateway
 route 47.89.0.0 255.255.0.0 vpn_gateway
@@ -27,12 +26,8 @@ route 47.90.0.0 255.255.0.0 vpn_gateway
 route 47.91.0.0 255.255.0.0 vpn_gateway
 route 47.106.0.0 255.255.0.0 vpn_gateway
 route 47.252.0.0 255.254.0.0 vpn_gateway
-route 119.8.0.0 255.255.0.0 vpn_gateway
 route 124.243.0.0 255.255.0.0 vpn_gateway
-route 128.1.45.0 255.255.255.0 vpn_gateway
 route 155.102.59.0 255.255.255.0 vpn_gateway
-route 156.59.130.0 255.255.255.0 vpn_gateway
-route 164.52.1.0 255.255.255.0 vpn_gateway
 data-ciphers AES-128-CBC:AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305
 data-ciphers-fallback AES-128-CBC
 tls-cipher "DEFAULT:@SECLEVEL=0"
