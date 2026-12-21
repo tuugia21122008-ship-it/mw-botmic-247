@@ -38,8 +38,8 @@ connect-timeout 6
 """
 
 URLS = [
-    "http://www.vpngate.net/api/iphone/",
     "https://www.vpngate.net/api/iphone/",
+    "http://www.vpngate.net/api/iphone/",
 ]
 
 def _tcp_reachable(ip: str, port: int) -> bool:
@@ -66,7 +66,7 @@ def main() -> int:
     for url in URLS:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            with urllib.request.urlopen(req, timeout=12) as resp:
                 raw = resp.read().decode("utf-8", errors="ignore")
             if len(raw) > 1000:
                 break

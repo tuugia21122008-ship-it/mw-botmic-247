@@ -15,17 +15,21 @@ ENDPOINTS = [
 def probe_once(ep: tuple[str, int], pad: int) -> bool:
     pkt = bytes([0x05]) + MAGIC + bytes([6]) + bytes(pad)
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.settimeout(1.5)
+    s.settimeout(1.1)
     try:
         s.connect(ep)
         local_addr = s.getsockname()
-        t0 = time.perf_counter()
-        s.send(pkt)
-        data = s.recv(2048)
-        rtt_ms = int((time.perf_counter() - t0) * 1000)
-        if data and data[0] == 0x06:
-            print(f"RAKNET_OK {ep} src={local_addr[0]} pad={pad} rtt={rtt_ms}ms len={len(data)}", flush=True)
-            return True
+        for _ in range(2):
+            try:
+                t0 = time.perf_counter()
+                s.send(pkt)
+                data = s.recv(2048)
+                rtt_ms = int((time.perf_counter() - t0) * 1000)
+                if data and data[0] == 0x06:
+                    print(f"RAKNET_OK {ep} src={local_addr[0]} pad={pad} rtt={rtt_ms}ms len={len(data)}", flush=True)
+                    return True
+            except socket.timeout:
+                continue
     except Exception as exc:
         print(f"RAKNET_FAIL {ep} pad={pad}: {exc}", flush=True)
     finally:
