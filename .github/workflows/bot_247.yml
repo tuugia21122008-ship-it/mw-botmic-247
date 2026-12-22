@@ -36,6 +36,10 @@ on:
         description: "Nội bộ: tự chuyển tiếp mw_xoanguoi_state.json (?autoxoanguoi 24/7) qua chu kỳ 5h30p"
         required: false
         default: ""
+      chatma_b64:
+        description: "Nội bộ: tự chuyển tiếp mw_chatma_state.json (?autochatma 24/7) qua chu kỳ 5h30p"
+        required: false
+        default: ""
       mapguard_b64:
         description: "Nội bộ: tự chuyển tiếp mw_antibotmic_maps.json (?antibotmicmap 24/7) qua chu kỳ 5h30p"
         required: false
@@ -128,13 +132,13 @@ jobs:
               print(f"Snapshot restore skipped ({exc}); dispatching with default inputs.")
 
           cmd = ["gh", "workflow", "run", "bot_247.yml"]
-          for key in ("room_uid", "lag_uid", "lag_mode", "lag_ch", "lag_hits", "lag_b64", "xoa_b64", "perm_b64", "mapguard_b64", "watch_b64"):
+          for key in ("room_uid", "lag_uid", "lag_mode", "lag_ch", "lag_hits", "lag_b64", "xoa_b64", "chatma_b64", "perm_b64", "mapguard_b64", "watch_b64"):
               val = str(state.get(key) or "").strip()
               if not val:
                   continue
               if key == "lag_hits" and val == "0":
                   continue
-              if key in ("lag_b64", "xoa_b64", "perm_b64", "mapguard_b64") and len(val) > 28000:
+              if key in ("lag_b64", "xoa_b64", "chatma_b64", "perm_b64", "mapguard_b64") and len(val) > 28000:
                   continue
               if key == "watch_b64" and len(val) > 50000:
                   continue
@@ -542,10 +546,11 @@ jobs:
           PERM_B64: ${{ inputs.perm_b64 || '' }}
           LAG_B64: ${{ inputs.lag_b64 || '' }}
           XOA_B64: ${{ inputs.xoa_b64 || '' }}
+          CHATMA_B64: ${{ inputs.chatma_b64 || '' }}
           MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
           WATCH_B64: ${{ inputs.watch_b64 || '' }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:AUTO_ROOM_UID) -and [string]::IsNullOrWhiteSpace($env:SNAP_LAG_UID) -and [string]::IsNullOrWhiteSpace($env:LAG_B64) -and [string]::IsNullOrWhiteSpace($env:XOA_B64) -and [string]::IsNullOrWhiteSpace($env:PERM_B64) -and [string]::IsNullOrWhiteSpace($env:MAPGUARD_B64) -and [string]::IsNullOrWhiteSpace($env:WATCH_B64)) {
+          if ([string]::IsNullOrWhiteSpace($env:AUTO_ROOM_UID) -and [string]::IsNullOrWhiteSpace($env:SNAP_LAG_UID) -and [string]::IsNullOrWhiteSpace($env:LAG_B64) -and [string]::IsNullOrWhiteSpace($env:XOA_B64) -and [string]::IsNullOrWhiteSpace($env:CHATMA_B64) -and [string]::IsNullOrWhiteSpace($env:PERM_B64) -and [string]::IsNullOrWhiteSpace($env:MAPGUARD_B64) -and [string]::IsNullOrWhiteSpace($env:WATCH_B64)) {
             try {
               $runsJson = gh api "repos/$($env:GH_REPO)/actions/workflows/bot_247.yml/runs?per_page=10"
               $runs = ($runsJson | ConvertFrom-Json).workflow_runs | Where-Object { $_.id -ne [int64]$env:GITHUB_RUN_ID -and $_.status -eq 'completed' }
@@ -559,7 +564,7 @@ jobs:
                   $snapFile = Join-Path $tmpSnapDir "bot_state_snapshot.json"
                   if (Test-Path $snapFile) {
                     $ps = Get-Content $snapFile -Raw | ConvertFrom-Json
-                    if (-not [string]::IsNullOrWhiteSpace($ps.room_uid) -or -not [string]::IsNullOrWhiteSpace($ps.lag_uid) -or -not [string]::IsNullOrWhiteSpace($ps.lag_b64) -or -not [string]::IsNullOrWhiteSpace($ps.xoa_b64) -or -not [string]::IsNullOrWhiteSpace($ps.perm_b64) -or -not [string]::IsNullOrWhiteSpace($ps.mapguard_b64) -or -not [string]::IsNullOrWhiteSpace($ps.watch_b64)) {
+                    if (-not [string]::IsNullOrWhiteSpace($ps.room_uid) -or -not [string]::IsNullOrWhiteSpace($ps.lag_uid) -or -not [string]::IsNullOrWhiteSpace($ps.lag_b64) -or -not [string]::IsNullOrWhiteSpace($ps.xoa_b64) -or -not [string]::IsNullOrWhiteSpace($ps.chatma_b64) -or -not [string]::IsNullOrWhiteSpace($ps.perm_b64) -or -not [string]::IsNullOrWhiteSpace($ps.mapguard_b64) -or -not [string]::IsNullOrWhiteSpace($ps.watch_b64)) {
                       if (-not [string]::IsNullOrWhiteSpace($ps.room_uid)) { $env:AUTO_ROOM_UID = "$($ps.room_uid)" }
                       if (-not [string]::IsNullOrWhiteSpace($ps.lag_uid)) { $env:SNAP_LAG_UID = "$($ps.lag_uid)" }
                       if (-not [string]::IsNullOrWhiteSpace($ps.lag_mode)) { $env:SNAP_LAG_MODE = "$($ps.lag_mode)" }
@@ -567,6 +572,7 @@ jobs:
                       if (-not [string]::IsNullOrWhiteSpace($ps.lag_hits)) { $env:SNAP_LAG_HITS = "$($ps.lag_hits)" }
                       if (-not [string]::IsNullOrWhiteSpace($ps.lag_b64)) { $env:LAG_B64 = "$($ps.lag_b64)" }
                       if (-not [string]::IsNullOrWhiteSpace($ps.xoa_b64)) { $env:XOA_B64 = "$($ps.xoa_b64)" }
+                      if (-not [string]::IsNullOrWhiteSpace($ps.chatma_b64)) { $env:CHATMA_B64 = "$($ps.chatma_b64)" }
                       if (-not [string]::IsNullOrWhiteSpace($ps.perm_b64)) { $env:PERM_B64 = "$($ps.perm_b64)" }
                       if (-not [string]::IsNullOrWhiteSpace($ps.mapguard_b64)) { $env:MAPGUARD_B64 = "$($ps.mapguard_b64)" }
                       if (-not [string]::IsNullOrWhiteSpace($ps.watch_b64)) { $env:WATCH_B64 = "$($ps.watch_b64)" }
@@ -636,6 +642,16 @@ jobs:
               Write-Host "[+] Applied carried-over mw_xoanguoi_state.json from previous 5h30m cycle"
             } catch {
               Write-Host "[!] Ignored invalid xoa_b64: $_"
+            }
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:CHATMA_B64)) {
+            try {
+              $chatmaJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:CHATMA_B64.Trim()))
+              $null = $chatmaJson | ConvertFrom-Json
+              [System.IO.File]::WriteAllText("$PWD\mw_chatma_state.json", $chatmaJson, (New-Object System.Text.UTF8Encoding($false)))
+              Write-Host "[+] Applied carried-over mw_chatma_state.json from previous 5h30m cycle"
+            } catch {
+              Write-Host "[!] Ignored invalid chatma_b64: $_"
             }
           }
           if (-not [string]::IsNullOrWhiteSpace($env:MAPGUARD_B64)) {
@@ -1052,6 +1068,14 @@ jobs:
                       $curSnap.xoa_b64 = ""
                     }
                   }
+                  if (Test-Path "$PWD\mw_chatma_state.json") {
+                    $cst = Get-Content "$PWD\mw_chatma_state.json" -Raw | ConvertFrom-Json
+                    if ($cst.active -eq $true -and $cst.targets) {
+                      $curSnap.chatma_b64 = [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes("$PWD\mw_chatma_state.json"))
+                    } elseif ($cst.active -eq $false) {
+                      $curSnap.chatma_b64 = ""
+                    }
+                  }
                   if (Test-Path "$PWD\mw_permissions.json") {
                     git diff --quiet -- mw_permissions.json 2>$null
                     if ($LASTEXITCODE -ne 0) {
@@ -1105,6 +1129,7 @@ jobs:
           FWD_LAG_HITS: ${{ inputs.lag_hits || '0' }}
           FWD_LAG_B64: ${{ inputs.lag_b64 || '' }}
           FWD_XOA_B64: ${{ inputs.xoa_b64 || '' }}
+          FWD_CHATMA_B64: ${{ inputs.chatma_b64 || '' }}
           FWD_PERM_B64: ${{ inputs.perm_b64 || '' }}
           FWD_MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
           FWD_WATCH_B64: ${{ inputs.watch_b64 || '' }}
@@ -1144,6 +1169,18 @@ jobs:
               }
             } catch {}
           }
+          $fwdChatmaB64 = $env:FWD_CHATMA_B64
+          if (Test-Path "$PWD\mw_chatma_state.json") {
+            try {
+              $cst = Get-Content "$PWD\mw_chatma_state.json" -Raw | ConvertFrom-Json
+              if ($cst.active -eq $true -and $cst.targets) {
+                $chatmaBytes = [System.IO.File]::ReadAllBytes("$PWD\mw_chatma_state.json")
+                $fwdChatmaB64 = [System.Convert]::ToBase64String($chatmaBytes)
+              } elseif ($cst.active -eq $false) {
+                $fwdChatmaB64 = ""
+              }
+            } catch {}
+          }
           $fwdPerm = $env:FWD_PERM_B64
           if (Test-Path "$PWD\mw_permissions.json") {
             git diff --quiet -- mw_permissions.json 2>$null
@@ -1180,6 +1217,9 @@ jobs:
           }
           if (-not [string]::IsNullOrWhiteSpace($fwdXoaB64) -and $fwdXoaB64.Length -le 28000) {
             $args += @("-f", "xoa_b64=$fwdXoaB64")
+          }
+          if (-not [string]::IsNullOrWhiteSpace($fwdChatmaB64) -and $fwdChatmaB64.Length -le 28000) {
+            $args += @("-f", "chatma_b64=$fwdChatmaB64")
           }
           if (-not [string]::IsNullOrWhiteSpace($fwdPerm)) {
             $args += @("-f", "perm_b64=$fwdPerm")
@@ -1225,6 +1265,7 @@ jobs:
           FWD_LAG_HITS: ${{ inputs.lag_hits || '0' }}
           FWD_LAG_B64: ${{ inputs.lag_b64 || '' }}
           FWD_XOA_B64: ${{ inputs.xoa_b64 || '' }}
+          FWD_CHATMA_B64: ${{ inputs.chatma_b64 || '' }}
           FWD_PERM_B64: ${{ inputs.perm_b64 || '' }}
           FWD_MAPGUARD_B64: ${{ inputs.mapguard_b64 || '' }}
           FWD_WATCH_B64: ${{ inputs.watch_b64 || '' }}
@@ -1298,6 +1339,7 @@ jobs:
               "lag_hits": os.environ.get("FWD_LAG_HITS", "0").strip(),
               "lag_b64": os.environ.get("FWD_LAG_B64", "").strip(),
               "xoa_b64": os.environ.get("FWD_XOA_B64", "").strip(),
+              "chatma_b64": os.environ.get("FWD_CHATMA_B64", "").strip(),
               "perm_b64": os.environ.get("FWD_PERM_B64", "").strip(),
               "mapguard_b64": os.environ.get("FWD_MAPGUARD_B64", "").strip(),
               "watch_b64": os.environ.get("FWD_WATCH_B64", "").strip(),
@@ -1334,6 +1376,8 @@ jobs:
               cmd.extend(["-f", f"lag_b64={fwd['lag_b64']}"])
           if fwd["xoa_b64"] and len(fwd["xoa_b64"]) <= 28000:
               cmd.extend(["-f", f"xoa_b64={fwd['xoa_b64']}"])
+          if fwd["chatma_b64"] and len(fwd["chatma_b64"]) <= 28000:
+              cmd.extend(["-f", f"chatma_b64={fwd['chatma_b64']}"])
           if fwd["perm_b64"] and len(fwd["perm_b64"]) <= 28000:
               cmd.extend(["-f", f"perm_b64={fwd['perm_b64']}"])
           if fwd["mapguard_b64"] and len(fwd["mapguard_b64"]) <= 28000:

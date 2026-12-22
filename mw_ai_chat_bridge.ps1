@@ -149,7 +149,7 @@ LUÔN trả về DUY NHẤT 1 đối tượng JSON hợp lệ (không markdown, 
 [VỆ SĨ AI & CHỐNG CHUYỂN MAP]: "guard_on" (arg="mute"|"kick"|"both"), "guard_off", "guard_status", "anti_map_on", "anti_map_off", "anti_map_status", "antimic_on", "antimic_off", "antimic_status".
 [MENU VN FULL]: "void", "lock", "unlock", "dog", "morph" (arg=gà/cừu/bò/lợn/sói/cáo/mèo/gấu trúc/chó/dã nhân/khủng long hoặc "reset"), "despawn", "lose", "cage", "rainbow", "autokill_add", "autokill_del".
 [MW_BOT_CPP]: "web_search" (arg=từ khóa tra mạng trực tiếp), "check_ig" (arg=username hoặc link bài viết/reel Instagram), "check_discord" (arg=Discord ID 17-20 số, username, link users hoặc link mời discord.gg), "check_tiktok" (arg=username, ID hoặc link profile/video TikTok), "soi_all" (arg=tên hoặc UID người chơi để soi tổng hợp Mini World + acc trùng + IG/Discord/TikTok cùng lúc), "analyze_social" (arg="ig"|"discord"|"tiktok", arg2=handle/ID để tra dữ liệu thật rồi AI đánh giá acc), "check_uid", "check_alts", "autokick_add", "autokick_del", "autokick_list", "mute_mic", "unmute_mic", "miclock", "micunlock", "micwho", "botmic_de" (arg=UID_phong_hoac_ten_hoac_"here", arg2=UID_de_tuy_chon), "botmic_stop", "botchat_de" (arg=UID_phong_hoac_ten_hoac_"here", arg2=UID_de_tuy_chon), "botchat_stop", "chatma" (arg=chuoi_tham_so_chatma — gửi chat P2P không 1001 y hệt ?chatma Discord), "chat_bridge_start" (arg=UID_phong_hoac_"map toi" — nối chat 2 chiều từ phòng hiện tại tới phòng/map kia để 2 bên chat nhau), "chat_bridge_stop" (tắt nối chat 2 chiều), "chat_bridge_status" (xem trạng thái nối chat 2 chiều), "mic_bridge_start" (arg=UID_phong_hoac_"map toi" — nối mic/thoại 2 chiều giữa 2 phòng có chống vọng), "mic_bridge_stop" (tắt nối mic 2 chiều), "mic_bridge_status" (xem trạng thái nối mic 2 chiều), "mic_chat_bridge_start" (arg=UID_phong — nối cả mic 2 chiều lẫn chat 2 chiều cùng lúc), "connect_full_room" (arg="both"|"hat"|"chat" — tự tìm phòng đông nhất/full slot rồi bật cả botmic đè + bot đọc chat cùng lúc), "find_connect_busy" (arg="mapMode|connectKind|count", mapMode=both|hat|chat|cuoi|timny, connectKind=chat|mic|both|mic_listen|mic_speak, count=1..4 — quét phòng có người/đông người nhất rồi tự nối chat/mic/cả 2 ngay), "mute_chat", "unmute_chat", "fake_chat" (target=UID, arg=nội dung, arg2=tên), "stop_cloud", "start_cloud", "scan_rooms", "leave_room", "chat_stats".
-[QUẢN TRỊ & PHÒNG]: "kick" (arg="ban" nếu cấm), "clearbag", "kill", "set_hp" (arg=số máu), "heal", "hurt", "tp_here", "tp_to", "tp_home", "rename", "run_speed", "jump_power", "launch", "jump", "fly" (arg="on"|"off"), "freeze" (arg="on"|"off"), "god" (arg="on"|"off"), "shake", "vibrate", "buff", "clearbuff", "skin", "scale", "team", "food", "act", "effect", "time" (arg=0-23: tối=22, sáng=8, trưa=12), "weather" (arg="rain"|"snow"|"clear"), "spawn_mob" (target=UID_hoặc_0, arg=ID: quái=3101, gà=3400, cừu=3401, bò=3402, lợn=3403, sói/cáo=3404, mèo=3405, gấu=3406, chó=3407, khủng long/rồng=3410, arg2=SỐ_LƯỢNG 1..200), "spawn_item" (arg=ID, arg2=SỐ_LƯỢNG 1..256), "place_block", "break_block", "players", "say", "help", "chat".
+[QUẢN TRỊ & PHÒNG]: "kick" (arg="ban" nếu cấm), "clearbag", "kill", "set_hp" (arg=số máu), "heal", "hurt", "tp_here", "tp_to", "tp_home", "rename", "run_speed", "jump_power", "launch", "jump", "fly" (arg="on"|"off"), "freeze" (arg="on"|"off"), "god" (arg="on"|"off"), "shake", "vibrate", "buff", "clearbuff", "skin", "scale", "team", "food", "act", "effect", "time" (arg=0-23: tối=22, sáng=8, trưa=12), "weather" (arg="rain"|"snow"|"clear"), "spawn_mob" (target=UID_hoặc_0, arg=ID: quái=3101, gà=3400, cừu=3401, bò=3402, lợn=3403, sói/cáo=3404, mèo=3405, gấu=3406, chó=3407, khủng long/rồng=3410, arg2=SỐ_LƯỢNG 1..200), "spawn_item" (arg=ID, arg2=SỐ_LƯỢNG 1..256), "place_block", "break_block", "lua_eval" (arg=code_lua_chay_truc_tiep_khi_can_lenh_world_dac_biet), "players", "say", "help", "chat".
 [NHẠC YOUME]: "music_play" (arg=tên bài hát hoặc link YouTube/TikTok/MP3, arg2=âm lượng 0-100 mặc định 45), "music_stop", "music_pause", "music_resume", "music_vol" (arg=0-100), "music_status", "music_list".
 [KẾT BẠN]: "ketban" (target=tên/UID/others — ép kết bạn 2 chiều và tự duyệt).
 [PHÂN QUYỀN ROLE & HƯỚNG DẪN]: "role_set" (target=tên/UID, arg="vip"|"mod"|"admin"), "role_del" (target=tên/UID), "role_list", "role_check" (target=tên/UID), "role_guide" (arg="khach"|"vip"|"mod"|"admin"|"role"|"owner").
@@ -3354,6 +3354,12 @@ end
 return (applied > 0) and ('OK_FLOOD:' .. applied) or 'ERR_NO_TARGET'
 "@
             return Invoke-IpcEval $lua
+        }
+        "lua_eval" {
+            if (-not (Test-IsOwnerUin $callerUin)) { return "ERR_OWNER_ONLY" }
+            $code = ([string]$arg).Trim()
+            if (-not $code) { return "ERR_EMPTY_LUA" }
+            return Invoke-IpcEval $code
         }
         default { return $null }
     }
@@ -15305,7 +15311,46 @@ while ($true) {
                     if (Test-IsOwnerUin $uin) { Learn-FromRoomChat $uin $spk $q $true }
                     if ($null -eq $recentChatText) { $recentChatText = Get-RecentRoomChat }
                     $pCnt = if ($roster) { ($roster -split '\|').Count } else { 0 }
-                    $roomStateText = "Gio=$(Get-Date -Format 'HH:mm') | SoNguoi=$pCnt | QuyenChuPhong=$($script:IsHost) | VeSiAI=$(if($GuardEnabled){"$GuardMode($GuardWarnLimit)"}else{'TAT'}) | KhoaMicCaPhong=$($script:MicLockAll) | AutoKick=$($AutoKickSet.Count) | AutoKill=$($AutoKillSet.Count)"
+                    $liveWorldExtra = ""
+                    try {
+                        $ctxLua = @'
+local mapName = ''
+pcall(function()
+  if GameData and GameData.RoomInfo and GameData.RoomInfo.RoomName then mapName = tostring(GameData.RoomInfo.RoomName) end
+  if mapName == '' and RoomInteractiveData and RoomInteractiveData.m_RoomName then mapName = tostring(RoomInteractiveData.m_RoomName) end
+end)
+local rows = {}
+if ClientCurGame and ClientCurGame.getNumPlayerBriefInfo then
+  local n = math.min(ClientCurGame:getNumPlayerBriefInfo() or 0, 12)
+  for i = 0, n - 1 do
+    local b = ClientCurGame:getPlayerBriefInfo(i)
+    if b and b.uin then
+      local u = tonumber(b.uin)
+      local nm = tostring(b.nick or b.name or u)
+      local posStr = '?'
+      if GameVmSeversList and GameVmSeversList.actor and GameVmSeversList.actor.getPosition then
+        local ok, rc, x, y, z = pcall(function() return GameVmSeversList.actor:getPosition(u) end)
+        if ok and rc == 0 and x and y and z then
+          posStr = string.format('%d,%d,%d', math.floor(x), math.floor(y), math.floor(z))
+        end
+      end
+      local hpStr = '?'
+      if GameVmSeversList and GameVmSeversList.player and GameVmSeversList.player.getAttr then
+        local okH, rcH, hp = pcall(function() return GameVmSeversList.player:getAttr(u, 2) end)
+        if okH and rcH == 0 and hp then hpStr = tostring(math.floor(hp)) end
+      end
+      table.insert(rows, string.format('%s(%s):(%s)HP=%s', nm, tostring(u), posStr, hpStr))
+    end
+  end
+end
+return 'Map=' .. (mapName ~= '' and mapName or '?') .. ' | ToaDo_HP=[' .. table.concat(rows, '; ') .. ']'
+'@
+                        $lwRes = Invoke-IpcEval $ctxLua
+                        if ($lwRes -and $lwRes -is [string] -and $lwRes.StartsWith("Map=")) {
+                            $liveWorldExtra = " | " + $lwRes
+                        }
+                    } catch {}
+                    $roomStateText = "Gio=$(Get-Date -Format 'HH:mm') | SoNguoi=$pCnt | QuyenChuPhong=$($script:IsHost) | VeSiAI=$(if($GuardEnabled){"$GuardMode($GuardWarnLimit)"}else{'TAT'}) | KhoaMicCaPhong=$($script:MicLockAll) | AutoKick=$($AutoKickSet.Count) | AutoKill=$($AutoKillSet.Count)$liveWorldExtra"
                     $pMemText = if ($PlayerMemory.ContainsKey($uin) -and $PlayerMemory[$uin].Count -gt 0) { ($PlayerMemory[$uin] -join " ; ") } else { "(chua co)" }
                     $plan = Ask-GeminiAssistant $uin $spk $roster $recentPlayersText $recentChatText $histText $q $roomStateText $pMemText
                     # Chan LLM doan nham toichuphong/toikhach khi nguoi goi khong he yeu cau doi vai tro
