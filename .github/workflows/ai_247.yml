@@ -1,0 +1,642 @@
+name: MiniWorld 24/7 Headless AI (Phone Failover)
+run-name: "MW 24/7 Headless AI (${{ inputs.follow_uid || '1320892358' }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      follow_uid:
+        description: "UID tài khoản Mini World để bot /AI tự theo khi tắt PC (mặc định 1320892358)"
+        required: false
+        default: "1320892358"
+  schedule:
+    # Off-peak 15-minute watchdog so GitHub Headless /AI stays ready whenever PC turns off.
+    - cron: "9,24,39,54 * * * *"
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  watchdog:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: mw-ai-247-watchdog
+      cancel-in-progress: true
+    steps:
+      - name: Ensure 24/7 Headless AI workflow is active or queued
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          CUR_RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys, time
+
+          repo = os.environ["GH_REPO"]
+          cur_id = int(os.environ["CUR_RUN_ID"])
+
+          def run_cmd(cmd):
+              return subprocess.run(cmd, capture_output=True, text=True)
+
+          r = run_cmd([
+              "gh", "run", "list", "--workflow=ai_247.yml", "--limit", "20",
+              "--json", "databaseId,status,event"
+          ])
+          runs = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else []
+          active = 0
+          for run in runs:
+              rid = int(run.get("databaseId", 0))
+              if rid == cur_id or run.get("event") == "schedule":
+                  continue
+              st = run.get("status", "")
+              if st in ("queued", "waiting", "requested", "pending"):
+                  active += 1
+              elif st == "in_progress":
+                  jr = run_cmd([
+                      "gh", "api", f"repos/{repo}/actions/runs/{rid}/jobs",
+                      "--jq", '[.jobs[] | select(.name == "run-ai" and (.status == "in_progress" or .status == "queued"))] | length'
+                  ])
+                  cnt = int((jr.stdout or "0").strip() or "0") if jr.returncode == 0 else 1
+                  if cnt > 0:
+                      active += 1
+
+          if active > 0:
+              print(f"Headless AI 24/7 already has {active} active/queued run-ai job(s); skipping.")
+              sys.exit(0)
+
+          for attempt in range(1, 4):
+              res = run_cmd(["gh", "workflow", "run", "ai_247.yml"])
+              if res.returncode == 0:
+                  print(f"Dispatched ai_247.yml successfully (attempt {attempt}/3).")
+                  sys.exit(0)
+              print(f"Dispatch attempt {attempt}/3 failed: {res.stderr.strip()}")
+              time.sleep(5)
+          sys.exit(1)
+          PY
+
+  run-ai:
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 350
+    concurrency:
+      group: mw-ai-247
+      cancel-in-progress: false
+    steps:
+      - name: Check if another run-ai is already active
+        id: guard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $runsJson = gh run list --workflow=ai_247.yml --status=in_progress --limit 20 --json databaseId,event 2>$null
+          $runs = if ($runsJson) { @($runsJson | ConvertFrom-Json) } else { @() }
+          $active = 0
+          foreach ($r in $runs) {
+            if ($r.databaseId -eq ${{ github.run_id }} -or $r.event -eq 'schedule') { continue }
+            $jobCountRaw = gh api "repos/$env:GH_REPO/actions/runs/$($r.databaseId)/jobs" --jq '[.jobs[] | select(.name == "run-ai" and (.status == "in_progress" or .status == "queued"))] | length' 2>$null
+            $jobCount = 0
+            if ($LASTEXITCODE -eq 0 -and [int]::TryParse("$jobCountRaw".Trim(), [ref]$jobCount)) {
+              if ($jobCount -gt 0) { $active++ }
+            } else {
+              $active++
+            }
+          }
+          if ($active -gt 0) {
+            "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host "Another ai_247.yml run-ai job is already active; skipping."
+          } else {
+            "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Checkout repository
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.13
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Cache Python wheels for AI & audio
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\pip\Cache
+          key: mw-ai-deps-v1-py313
+
+      - name: Install PyNaCl, yt-dlp, and ffmpeg
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          python -m pip install -q "PyNaCl==1.5.0" "yt-dlp"
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress | Out-Null
+          }
+
+      - name: Enable Asia Split-Tunnel OpenVPN for MiniWorld RakNet UDP
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          VN_OVPN_B64: ${{ secrets.VN_OVPN_B64 }}
+        run: |
+          python "$PWD\raknet_probe.py"
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "[+] UDP relay already reachable!"
+            exit 0
+          }
+
+          choco install -y openvpn --no-progress --ignore-checksums 2>&1 | Out-Host
+          $ovpnExe = Get-ChildItem "C:\Program Files\OpenVPN\bin\openvpn.exe","C:\Program Files (x86)\OpenVPN\bin\openvpn.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $ovpnExe) { throw "openvpn.exe not found" }
+
+          $ovpnDir = "$env:RUNNER_TEMP\ovpn_asia"
+          New-Item -ItemType Directory -Force -Path $ovpnDir | Out-Null
+          if (-not [string]::IsNullOrWhiteSpace($env:VN_OVPN_B64)) {
+            try {
+              $rawOvpn = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:VN_OVPN_B64.Trim()))
+              if ($rawOvpn -match '(?s)<auth-user-pass>\s*(.*?)\s*</auth-user-pass>') {
+                $authBody = ($Matches[1] -replace "`r`n", "`n").Trim() + "`n"
+                $authPath = "$ovpnDir\00_secret_vn.auth"
+                [System.IO.File]::WriteAllText($authPath, $authBody, (New-Object System.Text.UTF8Encoding($false)))
+                $authPathOvpn = $authPath -replace '\\', '/'
+                $rawOvpn = [regex]::Replace($rawOvpn, '(?s)<auth-user-pass>.*?</auth-user-pass>', "auth-user-pass `"$authPathOvpn`"")
+              }
+              [System.IO.File]::WriteAllText("$ovpnDir\00_secret_vn.ovpn", $rawOvpn, (New-Object System.Text.UTF8Encoding($false)))
+              Write-Host "[+] Loaded custom VN_OVPN_B64 secret profile"
+            } catch {
+              Write-Host "[!] Failed to decode VN_OVPN_B64: $_"
+            }
+          }
+          python "$PWD\fetch_asia.py" $ovpnDir
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path "$ovpnDir\00_secret_vn.ovpn") {
+              Write-Host "[!] fetch_asia.py exited with $LASTEXITCODE, but 00_secret_vn.ovpn is present; continuing with secret profile."
+            } else {
+              throw "fetch_asia.py failed and no 00_secret_vn.ovpn profile is available"
+            }
+          }
+
+          $subnets = @("43.0.0.0","47.74.0.0","47.75.0.0","47.89.0.0","47.90.0.0","47.91.0.0","47.106.0.0","47.252.0.0","49.51.0.0","101.32.0.0","119.28.0.0","124.156.0.0","124.243.0.0","129.226.0.0","150.109.0.0","155.102.59.0","162.62.0.0","170.106.0.0")
+          $allOvpn = @(Get-ChildItem "$ovpnDir\*.ovpn" | Sort-Object Name)
+          $prioOvpn = @($allOvpn | Where-Object { $_.Name -eq "00_secret_vn.ovpn" -or $_.Name -match '_(VN|SG|HK)_(udp|tcp)_' })
+          $candOvpn = if ($prioOvpn.Count -gt 0) { @($allOvpn | Select-Object -First 16) } else { @($allOvpn | Select-Object -First 12) }
+          Write-Host "[*] VPN preflight queue: total=$($allOvpn.Count) prio=$($prioOvpn.Count) testing=$($candOvpn.Count)"
+          $connectedAsia = $false
+          foreach ($cfgFile in $candOvpn) {
+            $isSecret = ($cfgFile.Name -eq "00_secret_vn.ovpn")
+            $isPrio = ($isSecret -or $cfgFile.Name -match '_(VN|SG|HK)_(udp|tcp)_')
+            $maxAttempts = if ($isSecret) { 2 } else { 1 }
+            $handshakeMs = if ($isSecret) { 20000 } elseif ($isPrio) { 12000 } else { 8000 }
+            for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+              foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+              $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
+              if (Test-Path $logFile) { Remove-Item $logFile -Force -ErrorAction SilentlyContinue }
+              $ovpnArgs = @("--config", $cfgFile.FullName, "--log", $logFile)
+              $extraTag = ""
+              if ($isSecret -and $attempt -ge 2) {
+                $ovpnArgs += "--disable-dco"
+                $extraTag = " (--disable-dco)"
+              }
+              Write-Host "[*] Trying Asia Split-Tunnel: $($cfgFile.Name) [attempt $attempt/$maxAttempts, timeout=$($handshakeMs/1000)s]$extraTag"
+              $vp = Start-Process -FilePath $ovpnExe -ArgumentList $ovpnArgs -PassThru -WindowStyle Hidden
+              $ready = $false
+              $fatalNow = $false
+              $waitedMs = 0
+              while ($waitedMs -lt $handshakeMs) {
+                Start-Sleep -Milliseconds 250
+                $waitedMs += 250
+                if ($vp.HasExited) { break }
+                if (Test-Path $logFile) {
+                  $rawLog = Get-Content $logFile -Raw -ErrorAction SilentlyContinue
+                  if ($rawLog -match "Initialization Sequence Completed") {
+                    $ready = $true
+                    break
+                  }
+                  if ($rawLog -match "AUTH_FAILED|Exiting due to fatal error") {
+                    $fatalNow = $true
+                    break
+                  }
+                }
+              }
+              if ($ready) {
+                Start-Sleep -Milliseconds 1500
+                python "$PWD\raknet_probe.py"
+                if ($LASTEXITCODE -eq 0) {
+                  Write-Host "[+] Asia Split-Tunnel READY via $($cfgFile.Name) (attempt $attempt/$maxAttempts$extraTag) -> RakNet 0x06 VERIFIED!"
+                  if ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
+                    Set-Content -Path "$env:RUNNER_TEMP\active_vpn_ip.txt" -Value $Matches[1] -Encoding ascii
+                  }
+                  $connectedAsia = $true
+                  break
+                }
+              }
+              if (Test-Path $logFile) {
+                $tailText = (Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue) -join "`n"
+                Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
+                if ($isSecret -and ($tailText -match "AUTH_FAILED" -or $fatalNow)) {
+                  Set-Content -Path "$env:RUNNER_TEMP\secret_vpn_auth_failed.txt" -Value ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -Encoding ascii
+                  if (-not $vp.HasExited) {
+                    Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue
+                    try { $vp.WaitForExit(3000) | Out-Null } catch {}
+                  }
+                  foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+                  break
+                }
+              }
+              if (-not $vp.HasExited) {
+                Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue
+                try { $vp.WaitForExit(3000) | Out-Null } catch {}
+              }
+              foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+              Start-Sleep -Milliseconds 300
+            }
+            if ($connectedAsia) { break }
+            if ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
+              Add-Content -Path "$env:RUNNER_TEMP\failed_vpn_ips.txt" -Value $Matches[1] -Encoding ascii
+            }
+          }
+          if (-not $connectedAsia) {
+            Write-Host "[!] Warning: Asia UDP probe did not return 0x06 during preflight; continuing startup."
+          }
+
+      - name: Hydrate secrets, YouMe DLL, Firewall, and GeoDNS hosts
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          MW_POOL_KEY: ${{ secrets.MW_POOL_KEY }}
+          MW_BOT_POOL_JSON: ${{ secrets.MW_BOT_POOL_JSON }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DISCORD_TOKEN)) {
+            throw "Missing GitHub Secret: DISCORD_TOKEN"
+          }
+          [System.IO.File]::WriteAllText("$PWD\token.txt", $env:DISCORD_TOKEN.Trim(), (New-Object System.Text.UTF8Encoding($false)))
+          if ((Test-Path "$PWD\mw_secrets_bundle.enc") -and (-not [string]::IsNullOrWhiteSpace($env:MW_POOL_KEY))) {
+            python -c "import os, json, lzma, nacl.secret; box=nacl.secret.SecretBox(bytes.fromhex(os.environ['MW_POOL_KEY'].strip())); bundle=json.loads(lzma.decompress(box.decrypt(open('mw_secrets_bundle.enc','rb').read())).decode('utf-8')); [open(k,'w',encoding='utf-8').write(v) for k,v in bundle.items() if v]; print('[+] Hydrated encrypted bundle keys:', list(bundle.keys()))"
+          } elseif ((Test-Path "$PWD\mw_bot_pool.enc") -and (-not [string]::IsNullOrWhiteSpace($env:MW_POOL_KEY))) {
+            python -c "import os, lzma, nacl.secret; box=nacl.secret.SecretBox(bytes.fromhex(os.environ['MW_POOL_KEY'].strip())); raw=lzma.decompress(box.decrypt(open('mw_bot_pool.enc','rb').read())); open('mw_bot_pool.json','wb').write(raw); print('[+] Decrypted mw_bot_pool.json:', len(raw), 'bytes')"
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:MW_BOT_POOL_JSON)) {
+            [System.IO.File]::WriteAllText("$PWD\mw_bot_pool.json", $env:MW_BOT_POOL_JSON, (New-Object System.Text.UTF8Encoding($false)))
+          }
+          Remove-Item -Path "$PWD\mw_session.json" -Force -ErrorAction SilentlyContinue
+
+          New-NetFirewallRule -DisplayName "mw_chatwatch_all_in" -Direction Inbound -Program "$PWD\mw_chatwatch.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_chatwatch_all_out" -Direction Outbound -Program "$PWD\mw_chatwatch.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_voice_all_in" -Direction Inbound -Program "$PWD\mw_voice.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_voice_all_out" -Direction Outbound -Program "$PWD\mw_voice.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_voice_relay_all_in" -Direction Inbound -Program "$PWD\mw_voice_relay.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "mw_voice_relay_all_out" -Direction Outbound -Program "$PWD\mw_voice_relay.exe" -Action Allow -ErrorAction SilentlyContinue | Out-Null
+
+          $gameDir = Join-Path $env:APPDATA "miniworldOverseasgame"
+          New-Item -ItemType Directory -Force -Path $gameDir | Out-Null
+          Copy-Item -Path "$PWD\dll\youme_voice_engine.dll" -Destination "$gameDir\youme_voice_engine.dll" -Force
+
+          $hostsPath = "$env:SystemRoot\System32\drivers\etc\hosts"
+          $youmeHosts = @(
+            "119.8.170.29 b30017ad.rtc.youme.im # mw-youme-vn",
+            "119.8.170.29 sg.rtc.youme.im # mw-youme-vn",
+            "47.52.95.29 b30017ad.dr.youme.im # mw-youme-vn",
+            "47.52.95.29 g.rtcdr.youme.im # mw-youme-vn",
+            "156.59.130.175 sgapi.youme.im # mw-youme-vn",
+            "128.1.45.174 api.youme.im # mw-youme-vn",
+            "47.52.231.177 sg.dr.youme.im # mw-youme-vn",
+            "47.52.95.29 dr.youme.im # mw-youme-vn",
+            "47.52.142.164 hk.dr.youme.im # mw-youme-vn"
+          )
+          Add-Content -Path $hostsPath -Value ("`r`n" + ($youmeHosts -join "`r`n")) -Encoding ascii
+          ipconfig /flushdns | Out-Null
+          Write-Host "[+] Hydrated AI secrets, YouMe DLL, Firewall, and GeoDNS hosts."
+
+      - name: Run Headless /AI Bridge with PC-Lease Auto-Failover (5h30m cycle)
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TOKENHARBOR_API_KEY: ${{ secrets.TOKENHARBOR_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          AI_PROVIDER: ${{ secrets.AI_PROVIDER }}
+          MW_AI_HEADLESS_ONLY: "1"
+          MW_AI_FOLLOW_UID: ${{ inputs.follow_uid || '1320892358' }}
+          VN_OVPN_B64: ${{ secrets.VN_OVPN_B64 }}
+        run: |
+          try { tzutil /s "SE Asia Standard Time" | Out-Null; Write-Host "[+] Timezone set to UTC+7 (SE Asia Standard Time)" } catch {}
+          $ovpnExe = Get-ChildItem "C:\Program Files\OpenVPN\bin\openvpn.exe","C:\Program Files (x86)\OpenVPN\bin\openvpn.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          $subnets = @("43.0.0.0","47.74.0.0","47.75.0.0","47.89.0.0","47.90.0.0","47.91.0.0","47.106.0.0","47.252.0.0","49.51.0.0","101.32.0.0","119.28.0.0","124.156.0.0","124.243.0.0","129.226.0.0","150.109.0.0","155.102.59.0","162.62.0.0","170.106.0.0")
+          $script:badVpnUntil = @{}
+          $script:permBadVpnIps = New-Object System.Collections.Generic.HashSet[string]
+          $initNowUnix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          if (Test-Path "$env:RUNNER_TEMP\failed_vpn_ips.txt") {
+            Get-Content "$env:RUNNER_TEMP\failed_vpn_ips.txt" -ErrorAction SilentlyContinue | ForEach-Object {
+              $ip = $_.Trim()
+              if (-not [string]::IsNullOrWhiteSpace($ip)) {
+                $script:badVpnUntil[$ip] = $initNowUnix + 300
+              }
+            }
+          }
+          $script:secretAuthFailedAt = 0L
+          if (Test-Path "$env:RUNNER_TEMP\secret_vpn_auth_failed.txt") {
+            [int64]::TryParse((Get-Content "$env:RUNNER_TEMP\secret_vpn_auth_failed.txt" -Raw -ErrorAction SilentlyContinue).Trim(), [ref]$script:secretAuthFailedAt) | Out-Null
+          }
+          $script:activeVpnIp = ""
+          if (Test-Path "$env:RUNNER_TEMP\active_vpn_ip.txt") {
+            $script:activeVpnIp = (Get-Content "$env:RUNNER_TEMP\active_vpn_ip.txt" -Raw -ErrorAction SilentlyContinue).Trim()
+          }
+          $script:lastVpnPollAt = 0L
+          function Reconnect-AsiaVpn {
+            if (-not $ovpnExe) { return $false }
+            $nowUnix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            if (-not [string]::IsNullOrWhiteSpace($script:activeVpnIp)) {
+              $script:badVpnUntil[$script:activeVpnIp] = $nowUnix + 300
+              $script:activeVpnIp = ""
+            }
+            if (($nowUnix - $script:lastVpnPollAt) -lt 20) {
+              return $false
+            }
+            $script:lastVpnPollAt = $nowUnix
+            $expiredIps = @($script:badVpnUntil.Keys | Where-Object { $script:badVpnUntil[$_] -le $nowUnix })
+            foreach ($eip in $expiredIps) { $script:badVpnUntil.Remove($eip) }
+            $skipSet = New-Object System.Collections.Generic.HashSet[string]
+            foreach ($k in $script:badVpnUntil.Keys) { [void]$skipSet.Add($k) }
+            foreach ($pk in $script:permBadVpnIps) { [void]$skipSet.Add($pk) }
+            $skipIps = @($skipSet)
+            Get-Process -Name openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+            $ovpnDir = "$env:RUNNER_TEMP\ovpn_asia"
+            New-Item -ItemType Directory -Force -Path $ovpnDir | Out-Null
+            Remove-Item -Path "$ovpnDir\asia_*.ovpn" -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path "$ovpnDir\00_secret_vn.ovpn") -and -not [string]::IsNullOrWhiteSpace($env:VN_OVPN_B64)) {
+              try {
+                $rawOvpn = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($env:VN_OVPN_B64.Trim()))
+                if ($rawOvpn -match '(?s)<auth-user-pass>\s*(.*?)\s*</auth-user-pass>') {
+                  $authBody = ($Matches[1] -replace "`r`n", "`n").Trim() + "`n"
+                  $authPath = "$ovpnDir\00_secret_vn.auth"
+                  [System.IO.File]::WriteAllText($authPath, $authBody, (New-Object System.Text.UTF8Encoding($false)))
+                  $authPathOvpn = $authPath -replace '\\', '/'
+                  $rawOvpn = [regex]::Replace($rawOvpn, '(?s)<auth-user-pass>.*?</auth-user-pass>', "auth-user-pass `"$authPathOvpn`"")
+                }
+                [System.IO.File]::WriteAllText("$ovpnDir\00_secret_vn.ovpn", $rawOvpn, (New-Object System.Text.UTF8Encoding($false)))
+              } catch {}
+            }
+            $env:OVPN_EXCLUDE_IPS = ($skipIps -join ",")
+            $fetchOut = python "$PWD\fetch_asia.py" $ovpnDir 2>&1
+            Remove-Item Env:OVPN_EXCLUDE_IPS -ErrorAction SilentlyContinue
+            $allCand = @(Get-ChildItem "$ovpnDir\*.ovpn" -ErrorAction SilentlyContinue | Sort-Object Name)
+            if ($allCand.Count -eq 0 -and $script:badVpnUntil.Count -gt 0) {
+              $script:badVpnUntil.Clear()
+              $fetchOut = python "$PWD\fetch_asia.py" $ovpnDir 2>&1
+              $allCand = @(Get-ChildItem "$ovpnDir\*.ovpn" -ErrorAction SilentlyContinue | Sort-Object Name)
+            }
+            $prioCand = @($allCand | Where-Object { $_.Name -eq "00_secret_vn.ovpn" -or $_.Name -match '_(VN|SG|HK)_(udp|tcp)_' })
+            $tryList = if ($prioCand.Count -gt 0) { @($allCand | Select-Object -First 16) } else { @($allCand | Select-Object -First 12) }
+            Write-Host "[vpn-watchdog] Reconnecting Asia VPN ($($fetchOut -join ' ') | try=$($tryList.Count) cooldown=$($script:badVpnUntil.Count) perm=$($script:permBadVpnIps.Count))..."
+            foreach ($cfgFile in $tryList) {
+              $isSecret = ($cfgFile.Name -eq "00_secret_vn.ovpn")
+              $isPrio = ($isSecret -or $cfgFile.Name -match '_(VN|SG|HK)_(udp|tcp)_')
+              if ($isSecret -and $script:secretAuthFailedAt -gt 0 -and ($nowUnix - $script:secretAuthFailedAt) -lt 1800) {
+                continue
+              }
+              $maxAttempts = if ($isSecret) { 2 } else { 1 }
+              $handshakeMs = if ($isSecret) { 20000 } elseif ($isPrio) { 12000 } else { 8000 }
+              $cfgFailed = $true
+              for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+                foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+                $logFile = "$env:RUNNER_TEMP\ovpn_run.log"
+                if (Test-Path $logFile) { Remove-Item $logFile -Force -ErrorAction SilentlyContinue }
+                $ovpnArgs = @("--config", $cfgFile.FullName, "--log", $logFile)
+                $extraTag = ""
+                if ($isSecret -and $attempt -ge 2) {
+                  $ovpnArgs += "--disable-dco"
+                  $extraTag = " (--disable-dco)"
+                }
+                Write-Host "[vpn-watchdog] Trying $($cfgFile.Name) [attempt $attempt/$maxAttempts, timeout=$($handshakeMs/1000)s]$extraTag"
+                $vp = Start-Process -FilePath $ovpnExe -ArgumentList $ovpnArgs -PassThru -WindowStyle Hidden
+                $ready = $false
+                $fatalNow = $false
+                $waitedMs = 0
+                while ($waitedMs -lt $handshakeMs) {
+                  Start-Sleep -Milliseconds 250
+                  $waitedMs += 250
+                  if ($vp.HasExited) { break }
+                  if (Test-Path $logFile) {
+                    $rawLog = Get-Content $logFile -Raw -ErrorAction SilentlyContinue
+                    if ($rawLog -match "Initialization Sequence Completed") {
+                      $ready = $true
+                      break
+                    }
+                    if ($rawLog -match "AUTH_FAILED|Exiting due to fatal error") {
+                      $fatalNow = $true
+                      break
+                    }
+                  }
+                }
+                if ($ready) {
+                  Start-Sleep -Milliseconds 1500
+                  python "$PWD\raknet_probe.py"
+                  if ($LASTEXITCODE -eq 0) {
+                    if ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
+                      $script:activeVpnIp = $Matches[1]
+                      Set-Content -Path "$env:RUNNER_TEMP\active_vpn_ip.txt" -Value $script:activeVpnIp -Encoding ascii
+                    }
+                    Write-Host "[vpn-watchdog] Recovered via $($cfgFile.Name) (attempt $attempt/$maxAttempts$extraTag) -> RakNet 0x06 OK!"
+                    $cfgFailed = $false
+                    return $true
+                  }
+                }
+                $authFailedNow = $false
+                if (Test-Path $logFile) {
+                  $tailText = (Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue) -join "`n"
+                  Get-Content $logFile -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  [ovpn] $_" }
+                  if ($tailText -match "AUTH_FAILED" -or $fatalNow) {
+                    if ($isSecret) {
+                      $script:secretAuthFailedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                    } elseif (($tailText -match "AUTH_FAILED") -and $cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
+                      [void]$script:permBadVpnIps.Add($Matches[1])
+                    }
+                    $authFailedNow = $true
+                  }
+                }
+                if (-not $vp.HasExited) {
+                  Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue
+                  try { $vp.WaitForExit(3000) | Out-Null } catch {}
+                }
+                foreach ($sn in $subnets) { route.exe DELETE $sn 2>$null | Out-Null }
+                if ($authFailedNow) { break }
+                Start-Sleep -Milliseconds 300
+              }
+              if ($cfgFailed -and $cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
+                $badIp = $Matches[1]
+                $script:badVpnUntil[$badIp] = ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) + 300
+              }
+            }
+            Write-Host "[vpn-watchdog] No working Asia VPN node on this pass (retry next tick)."
+            return $false
+          }
+
+          $aiFollowUid = if (-not [string]::IsNullOrWhiteSpace($env:MW_AI_FOLLOW_UID)) { $env:MW_AI_FOLLOW_UID.Trim() } else { "1320892358" }
+          $pAi = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile","-ExecutionPolicy","Bypass","-File","$PWD\mw_ai_chat_bridge.ps1","-HeadlessOnly","-FollowUid",$aiFollowUid) -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+          Write-Host "[+] Started Headless /AI Bridge ONLY (PID=$($pAi.Id), FollowUid=$aiFollowUid, no Discord bot)"
+
+          $preOvpnAlive = @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count -gt 0
+          $preProbeOk = $false
+          if ($preOvpnAlive) {
+            python "$PWD\raknet_probe.py"
+            if ($LASTEXITCODE -ne 0) {
+              Start-Sleep -Milliseconds 1000
+              python "$PWD\raknet_probe.py"
+            }
+            if ($LASTEXITCODE -eq 0) { $preProbeOk = $true }
+          }
+          if (-not $preProbeOk) {
+            Write-Host "[vpn-watchdog] Pre-launch check failed (ovpnAlive=$preOvpnAlive); reconnecting Asia VPN while Headless /AI is standby/active..."
+            Reconnect-AsiaVpn | Out-Null
+          }
+
+          $deadline = (Get-Date).AddSeconds(19800)
+          $printedAi = 0
+          $loopTick = 0
+          $vpnFailStreak = 0
+          $aiRestartCount = 0
+          while ((Get-Date) -lt $deadline) {
+            try {
+              $loopTick++
+              if (Test-Path "$PWD\ai_chat_bridge.log") {
+                $alines = @(Get-Content "$PWD\ai_chat_bridge.log" -Encoding UTF8 -ErrorAction SilentlyContinue)
+                if ($alines.Count -lt $printedAi) { $printedAi = 0 }
+                if ($alines.Count -gt $printedAi) {
+                  $alines[$printedAi..($alines.Count - 1)] | Where-Object { $_ -match '\[HEADLESS-AI\]|\[HEADLESS-ANTIMIC\]|\[DISCORD-NOTIFY\]|\[FIND-CONNECT\]|\[BOTLAG\]|\[XOANGUOI\]|\[NO1001-|\[MICLOCK|\[MW_SEND\]|\[BOOT-CLEAN\]|\[/AI\]|\[AI->ROOM\]|\[MAIN-ERR\]|\[FATAL-CLR\]|Starting /AI|\[\+\] /AI|\[MUSIC|\[AI-BOTMIC\]|\[AI-CHATBRIDGE|\[AI-ALERT|\[AI-MICBRIDGE\]|\[AI-SPEAK-ONLY\]|\[AI-LISTEN-ONLY\]|\[AI-MIC\+CHAT-BRIDGE\]|\[AI-CHATMA\]|\[AI-CONNECT-FULL\]|\[AI-WATCH-RESTORE\]|\[GUARD|\[LLM\]|\[SCAN_ROOMS\]|\[MICWHO\]|\[EXEC\]|\[CHAIN|\[AUTOKICK|\[MW_PROFILE|\[WEB_SEARCH\]|\[ROLE' } | ForEach-Object { Write-Host "[AI] $_" }
+                  $printedAi = $alines.Count
+                }
+              }
+              $ovpnAlive = @(Get-Process -Name openvpn -ErrorAction SilentlyContinue).Count -gt 0
+              if (-not $ovpnAlive) {
+                $vpnFailStreak = 0
+                Reconnect-AsiaVpn | Out-Null
+              } else {
+                python "$PWD\raknet_probe.py" *> $null
+                if ($LASTEXITCODE -eq 0) {
+                  $vpnFailStreak = 0
+                } else {
+                  $vpnFailStreak++
+                  if ($vpnFailStreak -ge 2) {
+                    $vpnFailStreak = 0
+                    Write-Host "[vpn-watchdog] RakNet probe failed twice in a row; reconnecting Asia VPN..."
+                    Reconnect-AsiaVpn | Out-Null
+                  }
+                }
+              }
+              if ($pAi.HasExited) {
+                $aiRestartCount++
+                $aiBackoff = [Math]::Min(30, 5 * $aiRestartCount)
+                Write-Host "[!] mw_ai_chat_bridge.ps1 exited early (code=$($pAi.ExitCode), restart #$aiRestartCount), restarting in ${aiBackoff}s..."
+                Stop-Process -Name mw_chatwatch, mw_voice, mw_voice_relay -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds $aiBackoff
+                $pAi = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile","-ExecutionPolicy","Bypass","-File","$PWD\mw_ai_chat_bridge.ps1","-HeadlessOnly","-FollowUid",$aiFollowUid) -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+              } else {
+                if ($aiRestartCount -gt 0 -and ($loopTick % 12) -eq 0) { $aiRestartCount = 0 }
+              }
+            } catch {
+              Write-Host "[supervisor] non-fatal loop error: $_"
+            }
+            Start-Sleep -Seconds 15
+          }
+          Write-Host "[*] 5h30m Headless AI cycle complete, stopping cleanly..."
+          Stop-Process -Id $pAi.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name mw_voice, mw_voice_relay, mw_chatwatch -Force -ErrorAction SilentlyContinue
+
+      - name: Self-trigger next 5h30m cycle
+        if: always() && steps.guard.outputs.skip != 'true' && cancelled() == false
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          FWD_UID: ${{ inputs.follow_uid || '1320892358' }}
+        run: |
+          $ok = $false
+          for ($i = 1; $i -le 3; $i++) {
+            & gh workflow run ai_247.yml -f "follow_uid=$env:FWD_UID"
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Write-Host "[!] gh workflow run failed (attempt $i/3); retrying in 5s..."
+            Start-Sleep -Seconds 5
+          }
+          if (-not $ok) { throw "Failed to self-trigger next ai_247.yml cycle after 3 attempts" }
+
+  recovery:
+    needs: run-ai
+    if: always() && github.event_name != 'schedule' && needs.run-ai.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: mw-ai-247-recovery
+      cancel-in-progress: false
+    steps:
+      - name: Auto-revive ai_247.yml after Windows runner failure or drop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          CUR_RUN_ID: ${{ github.run_id }}
+          FWD_UID: ${{ inputs.follow_uid || '1320892358' }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, subprocess, sys, time
+
+          repo = os.environ["GH_REPO"]
+          cur_id = int(os.environ["CUR_RUN_ID"])
+
+          def run_cmd(cmd):
+              return subprocess.run(cmd, capture_output=True, text=True)
+
+          r = run_cmd([
+              "gh", "run", "list", "--workflow=ai_247.yml", "--limit", "20",
+              "--json", "databaseId,status,conclusion,event,createdAt"
+          ])
+          runs = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else []
+          active = 0
+          for run in runs:
+              rid = int(run.get("databaseId", 0))
+              if rid == cur_id or run.get("event") == "schedule":
+                  continue
+              st = run.get("status", "")
+              if st in ("queued", "waiting", "requested", "pending"):
+                  active += 1
+              elif st == "in_progress":
+                  jr = run_cmd([
+                      "gh", "api", f"repos/{repo}/actions/runs/{rid}/jobs",
+                      "--jq", '[.jobs[] | select(.name == "run-ai" and (.status == "in_progress" or .status == "queued"))] | length'
+                  ])
+                  cnt = int((jr.stdout or "0").strip() or "0") if jr.returncode == 0 else 1
+                  if cnt > 0:
+                      active += 1
+          if active > 0:
+              sys.exit(0)
+
+          now = datetime.datetime.now(datetime.timezone.utc)
+          recent_fails = 1
+          for run in runs:
+              rid = int(run.get("databaseId", 0))
+              if rid == cur_id or run.get("event") == "schedule":
+                  continue
+              if run.get("conclusion") != "failure":
+                  break
+              try:
+                  dt = datetime.datetime.fromisoformat(run.get("createdAt", "").replace("Z", "+00:00"))
+                  if (now - dt).total_seconds() <= 1200:
+                      recent_fails += 1
+              except Exception:
+                  pass
+          if recent_fails >= 6:
+              sys.exit(0)
+          if recent_fails >= 3:
+              time.sleep(60)
+
+          uid = os.environ.get("FWD_UID", "").strip() or "1320892358"
+          for attempt in range(1, 4):
+              if run_cmd(["gh", "workflow", "run", "ai_247.yml", "-f", f"follow_uid={uid}"]).returncode == 0:
+                  sys.exit(0)
+              time.sleep(5)
+          sys.exit(1)
+          PY

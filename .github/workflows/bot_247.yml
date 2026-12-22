@@ -445,7 +445,7 @@ jobs:
           $subnets = @("43.0.0.0","47.74.0.0","47.75.0.0","47.89.0.0","47.90.0.0","47.91.0.0","47.106.0.0","47.252.0.0","49.51.0.0","101.32.0.0","119.28.0.0","124.156.0.0","124.243.0.0","129.226.0.0","150.109.0.0","155.102.59.0","162.62.0.0","170.106.0.0")
           $allOvpn = @(Get-ChildItem "$ovpnDir\*.ovpn" | Sort-Object Name)
           $prioOvpn = @($allOvpn | Where-Object { $_.Name -eq "00_secret_vn.ovpn" -or $_.Name -match '_(VN|SG|HK)_(udp|tcp)_' })
-          $candOvpn = if ($prioOvpn.Count -gt 0) { @($allOvpn | Select-Object -First 16) } else { @($allOvpn | Select-Object -First 6) }
+          $candOvpn = if ($prioOvpn.Count -gt 0) { @($allOvpn | Select-Object -First 16) } else { @($allOvpn | Select-Object -First 12) }
           Write-Host "[*] VPN preflight queue: total=$($allOvpn.Count) prio=$($prioOvpn.Count) testing=$($candOvpn.Count)"
           $connectedAsia = $false
           foreach ($cfgFile in $candOvpn) {
@@ -485,7 +485,7 @@ jobs:
                 }
               }
               if ($ready) {
-                Start-Sleep -Milliseconds 900
+                Start-Sleep -Milliseconds 1500
                 python "$PWD\raknet_probe.py"
                 if ($LASTEXITCODE -eq 0) {
                   Write-Host "[+] Asia Split-Tunnel READY via $($cfgFile.Name) (attempt $attempt/$maxAttempts$extraTag) -> RakNet 0x06 VERIFIED!"
@@ -790,7 +790,7 @@ jobs:
           if (Test-Path "$env:RUNNER_TEMP\active_vpn_ip.txt") {
             $script:activeVpnIp = (Get-Content "$env:RUNNER_TEMP\active_vpn_ip.txt" -Raw -ErrorAction SilentlyContinue).Trim()
           }
-          $script:nextFallbackSweepAt = $initNowUnix + 180
+          $script:nextFallbackSweepAt = $initNowUnix
           $script:lastVpnPollAt = 0L
           function Reconnect-AsiaVpn {
             if (-not $ovpnExe) { return $false }
@@ -799,8 +799,7 @@ jobs:
               $script:badVpnUntil[$script:activeVpnIp] = $nowUnix + 300
               $script:activeVpnIp = ""
             }
-            $allowFallbackSweep = ($nowUnix -ge $script:nextFallbackSweepAt)
-            if (-not $allowFallbackSweep -and ($nowUnix - $script:lastVpnPollAt) -lt 30) {
+            if (($nowUnix - $script:lastVpnPollAt) -lt 20) {
               return $false
             }
             $script:lastVpnPollAt = $nowUnix
@@ -829,28 +828,17 @@ jobs:
               } catch {}
             }
             $env:OVPN_EXCLUDE_IPS = ($skipIps -join ",")
-            if ($allowFallbackSweep) {
-              $fetchOut = python "$PWD\fetch_asia.py" $ovpnDir 2>&1
-            } else {
-              $fetchOut = python "$PWD\fetch_asia.py" $ovpnDir --priority-only 2>&1
-            }
+            $fetchOut = python "$PWD\fetch_asia.py" $ovpnDir 2>&1
             Remove-Item Env:OVPN_EXCLUDE_IPS -ErrorAction SilentlyContinue
-            $hasSecretActive = (Test-Path "$ovpnDir\00_secret_vn.ovpn") -and -not ($script:secretAuthFailedAt -gt 0 -and ($nowUnix - $script:secretAuthFailedAt) -lt 1800)
             $allCand = @(Get-ChildItem "$ovpnDir\*.ovpn" -ErrorAction SilentlyContinue | Sort-Object Name)
-            if ($allCand.Count -eq 0 -and $allowFallbackSweep -and $script:badVpnUntil.Count -gt 0) {
+            if ($allCand.Count -eq 0 -and $script:badVpnUntil.Count -gt 0) {
               $script:badVpnUntil.Clear()
               $fetchOut = python "$PWD\fetch_asia.py" $ovpnDir 2>&1
               $allCand = @(Get-ChildItem "$ovpnDir\*.ovpn" -ErrorAction SilentlyContinue | Sort-Object Name)
             }
             $prioCand = @($allCand | Where-Object { $_.Name -eq "00_secret_vn.ovpn" -or $_.Name -match '_(VN|SG|HK)_(udp|tcp)_' })
-            if (-not $allowFallbackSweep -and $prioCand.Count -eq 0 -and -not $hasSecretActive) {
-              return $false
-            }
-            $tryList = if ($prioCand.Count -gt 0) { @($allCand | Select-Object -First 16) } else { @($allCand | Select-Object -First 6) }
-            Write-Host "[vpn-watchdog] Reconnecting Asia VPN ($($fetchOut -join ' ') | sweep=$allowFallbackSweep try=$($tryList.Count) cooldown=$($script:badVpnUntil.Count) perm=$($script:permBadVpnIps.Count))..."
-            if (-not ($prioCand.Count -gt 0)) {
-              $script:nextFallbackSweepAt = $nowUnix + 180
-            }
+            $tryList = if ($prioCand.Count -gt 0) { @($allCand | Select-Object -First 16) } else { @($allCand | Select-Object -First 12) }
+            Write-Host "[vpn-watchdog] Reconnecting Asia VPN ($($fetchOut -join ' ') | try=$($tryList.Count) cooldown=$($script:badVpnUntil.Count) perm=$($script:permBadVpnIps.Count))..."
             foreach ($cfgFile in $tryList) {
               $isSecret = ($cfgFile.Name -eq "00_secret_vn.ovpn")
               $isPrio = ($isSecret -or $cfgFile.Name -match '_(VN|SG|HK)_(udp|tcp)_')
@@ -892,7 +880,7 @@ jobs:
                   }
                 }
                 if ($ready) {
-                  Start-Sleep -Milliseconds 900
+                  Start-Sleep -Milliseconds 1500
                   python "$PWD\raknet_probe.py"
                   if ($LASTEXITCODE -eq 0) {
                     if ($cfgFile.Name -match '_(\d+\.\d+\.\d+\.\d+)\.ovpn$') {
@@ -1002,7 +990,7 @@ jobs:
                   $vpnFailStreak = 0
                 } else {
                   $vpnFailStreak++
-                  if ($vpnFailStreak -ge 1) {
+                  if ($vpnFailStreak -ge 2) {
                     $vpnFailStreak = 0
                     Write-Host "[vpn-watchdog] RakNet probe failed twice in a row; tunnel dead while openvpn.exe is alive -> reconnect."
                     Reconnect-AsiaVpn
