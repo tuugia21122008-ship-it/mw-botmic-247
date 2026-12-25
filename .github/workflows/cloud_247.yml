@@ -1,0 +1,157 @@
+name: MiniWorld 24/7 Cloud Hold (Bot Pool)
+run-name: "MW 24/7 Cloud Hold (${{ inputs.preset_key || 'all' }} x${{ inputs.target_per_map || '3' }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      preset_key:
+        description: "Preset map Cloud Hold (vd: all, all_4)"
+        required: false
+        default: "all"
+      target_per_map:
+        description: "So phong giu moi map"
+        required: false
+        default: "3"
+  schedule:
+    - cron: "9,24,39,54 * * * *"
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  run-cloud:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Guard against duplicate runs on schedule
+        id: guard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          CUR_RUN_ID: ${{ github.run_id }}
+        run: |
+          if ("${{ github.event_name }}" -ne "schedule") {
+            "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            exit 0
+          }
+          $runs = gh run list --workflow=cloud_247.yml --limit 15 --json databaseId,status,event | ConvertFrom-Json
+          $active = 0
+          foreach ($r in $runs) {
+            if ([string]$r.databaseId -eq $env:CUR_RUN_ID) { continue }
+            if ($r.status -in @("queued", "in_progress", "waiting", "requested", "pending")) {
+              $active++
+            }
+          }
+          if ($active -gt 0) {
+            Write-Host "[guard] Another cloud_247.yml run is already active ($active); skipping schedule tick."
+            "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Checkout repository
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Install PyNaCl for secret bundle decryption
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pynacl
+
+      - name: Hydrate bot pool and Cloud Hold config
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          MW_POOL_KEY: ${{ secrets.MW_POOL_KEY }}
+          MW_BOT_POOL_JSON: ${{ secrets.MW_BOT_POOL_JSON }}
+          PRESET_KEY: ${{ inputs.preset_key || 'all' }}
+          TARGET_PER_MAP: ${{ inputs.target_per_map || '3' }}
+        run: |
+          if ((Test-Path "$PWD\mw_secrets_bundle.enc") -and (-not [string]::IsNullOrWhiteSpace($env:MW_POOL_KEY))) {
+            python -c "import os, json, lzma, nacl.secret; box=nacl.secret.SecretBox(bytes.fromhex(os.environ['MW_POOL_KEY'].strip())); bundle=json.loads(lzma.decompress(box.decrypt(open('mw_secrets_bundle.enc','rb').read())).decode('utf-8')); [open(k,'w',encoding='utf-8').write(v) for k,v in bundle.items() if v]; print('[+] Hydrated encrypted bundle keys:', list(bundle.keys()))"
+          } elseif ((Test-Path "$PWD\mw_bot_pool.enc") -and (-not [string]::IsNullOrWhiteSpace($env:MW_POOL_KEY))) {
+            python -c "import os, lzma, nacl.secret; box=nacl.secret.SecretBox(bytes.fromhex(os.environ['MW_POOL_KEY'].strip())); raw=lzma.decompress(box.decrypt(open('mw_bot_pool.enc','rb').read())); open('mw_bot_pool.json','wb').write(raw); print('[+] Decrypted mw_bot_pool.json:', len(raw), 'bytes')"
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:MW_BOT_POOL_JSON)) {
+            [System.IO.File]::WriteAllText("$PWD\mw_bot_pool.json", $env:MW_BOT_POOL_JSON, (New-Object System.Text.UTF8Encoding($false)))
+          } else {
+            throw "Missing bot pool secrets (MW_POOL_KEY + mw_secrets_bundle.enc or MW_BOT_POOL_JSON)"
+          }
+
+          # Always use headless bot-pool accounts (never main account)
+          Remove-Item -Path "$PWD\mw_session.json" -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path "$PWD\cloud_hold_owner.json" -Force -ErrorAction SilentlyContinue
+
+          $tPerMap = 3
+          if (-not [int]::TryParse($env:TARGET_PER_MAP, [ref]$tPerMap) -or $tPerMap -lt 1) { $tPerMap = 3 }
+          $cloudHoldCfg = @{
+            enabled = $true
+            preset_key = $env:PRESET_KEY
+            target_per_map = $tPerMap
+            max_player = 6
+            password = ""
+            spawned_rooms = @{}
+            total_spawned = 0
+            total_closed = 0
+            ui_channel_id = 0
+            ui_message_id = 0
+            last_log = "GitHub 24/7 Bot-Pool Cloud Hold"
+          } | ConvertTo-Json -Depth 4
+          [System.IO.File]::WriteAllText("$PWD\mw_cloud_hold.json", $cloudHoldCfg, (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "[+] Configured Cloud Hold: preset=$($env:PRESET_KEY) target_per_map=$tPerMap"
+
+      - name: Run mw_cloud_keeper.exe (5h30m cycle)
+        if: steps.guard.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          MW_KEEPER_FORCE: "1"
+        run: |
+          if (-not (Test-Path "$PWD\mw_cloud_keeper.exe")) {
+            throw "Missing mw_cloud_keeper.exe"
+          }
+          $p = Start-Process -FilePath "$PWD\mw_cloud_keeper.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+          Write-Host "[+] Started mw_cloud_keeper.exe (PID=$($p.Id))"
+          $startUtc = [DateTime]::UtcNow
+          $cycleSec = 19800
+          $lastLines = 0
+          $restarts = 0
+          while (([DateTime]::UtcNow - $startUtc).TotalSeconds -lt $cycleSec) {
+            if (Test-Path "$PWD\cloud_keeper.log") {
+              $lines = @(Get-Content "$PWD\cloud_keeper.log" -Encoding UTF8 -ErrorAction SilentlyContinue)
+              if ($lines.Count -gt $lastLines) {
+                for ($i = $lastLines; $i -lt $lines.Count; $i++) {
+                  Write-Host $lines[$i]
+                }
+                $lastLines = $lines.Count
+              }
+            }
+            if ($p.HasExited) {
+              $restarts++
+              Write-Host "[!] mw_cloud_keeper.exe exited (code=$($p.ExitCode), restart #$restarts); restarting in 5s..."
+              Start-Sleep -Seconds 5
+              $p = Start-Process -FilePath "$PWD\mw_cloud_keeper.exe" -WorkingDirectory "$PWD" -PassThru -NoNewWindow
+            }
+            Start-Sleep -Seconds 15
+          }
+          Write-Host "[*] 5h30m Cloud Hold cycle complete, stopping cleanly..."
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+
+      - name: Self-trigger next 5h30m cycle
+        if: always() && steps.guard.outputs.skip != 'true' && cancelled() == false
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PRESET_KEY: ${{ inputs.preset_key || 'all' }}
+          TARGET_PER_MAP: ${{ inputs.target_per_map || '3' }}
+        run: |
+          $ok = $false
+          for ($i = 1; $i -le 3; $i++) {
+            & gh workflow run cloud_247.yml -f "preset_key=$env:PRESET_KEY" -f "target_per_map=$env:TARGET_PER_MAP"
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Write-Host "[!] gh workflow run failed (attempt $i/3); retrying in 5s..."
+            Start-Sleep -Seconds 5
+          }
+          if (-not $ok) { throw "Failed to self-trigger next cloud_247.yml cycle after 3 attempts" }
