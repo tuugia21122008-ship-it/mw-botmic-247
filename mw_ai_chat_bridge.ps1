@@ -1583,7 +1583,7 @@ public static class MwHeadlessAiFollower {
         }
         var psi = new ProcessStartInfo {
             FileName = exePath,
-            Arguments = "--follow " + followUid + " 0 1",
+            Arguments = "--follow " + followUid + " 0 0",
             WorkingDirectory = Path.GetDirectoryName(exePath),
             UseShellExecute = false,
             CreateNoWindow = true,
